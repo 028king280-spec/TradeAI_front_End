@@ -22,6 +22,8 @@ class OptionsService {
         cache: 'no-store',
         headers: {
           'Content-Type': 'application/json',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
         },
       });
       if (!res.ok) {
@@ -39,7 +41,17 @@ class OptionsService {
     const data = await this.fetchJson<OptionsOverviewResponse>('/api/options/overview');
     if (data) return data;
 
-    // Resilient fallback with clear MOCK dataStatus flag
+    // Only fallback to mock overview if explicit demo mode is enabled
+    // Otherwise return null so live research view displays honest data-unavailable state
+    const isDemo = typeof window !== 'undefined'
+      ? (new URLSearchParams(window.location.search).get('demo') === 'true' || localStorage.getItem('AIVOLVE_DEMO_MODE') === 'true')
+      : process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+
+    if (!isDemo) {
+      return null;
+    }
+
+    // Resilient fallback for DEMO mode with clear MOCK dataStatus flag
     return {
       indices: [
         {
@@ -217,6 +229,11 @@ class OptionsService {
     return await this.fetchJson<any>(`/api/options/${sym}/multi-timeframe`);
   }
 
+  async getTechnicalConfluence(symbol: string, timeframe: string = '15m'): Promise<any | null> {
+    const sym = this.cleanSymbol(symbol);
+    return await this.fetchJson<any>(`/api/options/${sym}/technical-confluence?timeframe=${timeframe}`);
+  }
+
   async runIctBacktest(symbol: string, payload: any = {}): Promise<any | null> {
     const sym = this.cleanSymbol(symbol);
     try {
@@ -229,6 +246,39 @@ class OptionsService {
       return await res.json();
     } catch (err) {
       console.warn(`ICT backtest failed for ${sym}:`, err);
+      return null;
+    }
+  }
+
+  async getAutoExecutionStatus(): Promise<any | null> {
+    return await this.fetchJson<any>('/api/paper-trading/auto-execution/status');
+  }
+
+  async triggerEmergencyStop(reason?: string): Promise<any | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/paper-trading/auto-execution/emergency-stop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason || 'Operator manual emergency stop' }),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.warn('Emergency stop request failed:', err);
+      return null;
+    }
+  }
+
+  async resetEmergencyStop(): Promise<any | null> {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/paper-trading/auto-execution/reset-emergency-stop`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (err) {
+      console.warn('Reset emergency stop request failed:', err);
       return null;
     }
   }

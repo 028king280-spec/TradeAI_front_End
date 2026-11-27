@@ -1,4 +1,4 @@
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import numpy as np
 
 
@@ -20,15 +20,25 @@ class ProbabilityEngine:
     @classmethod
     def estimate_probabilities(
         cls,
-        rsi: float,
-        is_above_vwap: bool,
+        rsi: Optional[float],
+        is_above_vwap: Optional[bool],
         is_breakout: bool,
         is_breakdown: bool,
         volume_ratio: float,
         momentum_score: int,
         market_bias: str,
         sector_score: int,
-    ) -> Dict[str, int]:
+    ) -> Dict[str, Any]:
+        if rsi is None or is_above_vwap is None:
+            return {
+                "upside": None,
+                "downside": None,
+                "neutral": None,
+                "upside_probability": None,
+                "downside_probability": None,
+                "neutral_probability": None,
+                "dataStatus": "INSUFFICIENT_DATA",
+            }
         # Feature scoring for directional logits
         up_weight = 0.0
         down_weight = 0.0

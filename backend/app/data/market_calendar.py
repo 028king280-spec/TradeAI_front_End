@@ -1,4 +1,5 @@
-from datetime import datetime, time, date
+from datetime import datetime, time, date, timedelta
+from typing import List, Tuple, Optional
 import zoneinfo
 
 IST_ZONE = zoneinfo.ZoneInfo("Asia/Kolkata")
@@ -28,6 +29,7 @@ class MarketCalendar:
         return datetime.now(IST_ZONE)
 
     now = now_ist
+    get_ist_now = now_ist
 
     @classmethod
     def is_trading_day(cls, dt: datetime = None) -> bool:
@@ -68,8 +70,35 @@ class MarketCalendar:
 
 
     @classmethod
+    def get_current_trading_session(cls, dt: datetime = None) -> Optional[date]:
+        """Returns today's date if dt is an active trading day, else None."""
+        if dt is None:
+            dt = cls.now_ist()
+        d = dt.date() if isinstance(dt, datetime) else dt
+        return d if cls.is_trading_day(d) else None
+
+    @classmethod
+    def get_target_trading_session(cls, dt: datetime = None) -> Tuple[date, bool]:
+        """
+        Determines the target trading session and whether it is the current active session.
+        Returns:
+            (target_date, is_current_active_session)
+        - If today is a trading day and current time <= 15:30 IST: target is today (is_current=True).
+        - If today is a trading day after 15:30 IST (EOD): target is the next trading day (is_current=False).
+        - If today is a weekend or holiday: target is the next trading day (is_current=False).
+        """
+        if dt is None:
+            dt = cls.now_ist()
+        curr_d = dt.date() if isinstance(dt, datetime) else dt
+        if cls.is_trading_day(curr_d):
+            if isinstance(dt, datetime) and dt.time() <= time(15, 30):
+                return curr_d, True
+            elif not isinstance(dt, datetime):
+                return curr_d, True
+        return cls.get_next_trading_session(dt), False
+
+    @classmethod
     def get_next_trading_session(cls, dt: datetime = None) -> date:
-        from datetime import timedelta
         if dt is None:
             dt = cls.now_ist()
         curr_d = dt.date() if isinstance(dt, datetime) else dt
@@ -77,6 +106,23 @@ class MarketCalendar:
         while not cls.is_trading_day(next_d):
             next_d += timedelta(days=1)
         return next_d
+
+    @classmethod
+    def get_previous_trading_sessions(cls, n: int = 1, dt: datetime = None) -> List[date]:
+        """
+        Returns the last `n` trading dates strictly before dt.date(), sorted chronologically (oldest first).
+        """
+        if dt is None:
+            dt = cls.now_ist()
+        curr_d = dt.date() if isinstance(dt, datetime) else dt
+        sessions: List[date] = []
+        check_d = curr_d - timedelta(days=1)
+        while len(sessions) < n:
+            if cls.is_trading_day(check_d):
+                sessions.append(check_d)
+            check_d -= timedelta(days=1)
+        sessions.reverse()
+        return sessions
 
     @classmethod
     def format_ist_timestamp(cls, dt: datetime = None) -> str:

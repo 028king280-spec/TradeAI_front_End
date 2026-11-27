@@ -212,7 +212,7 @@ def test_reused_request_id_idempotency_rejection(tmp_path):
         request_id="IDEMPOTENT-KEY-999",
     )
     assert res2["success"] is False
-    assert res2["reason"] == "DUPLICATE_REQUEST_ID"
+    assert res2["reason"] in ("DUPLICATE_REQUEST_ID", "IDEMPOTENT_PAYLOAD_MISMATCH")
 
 
 def test_cooldown_safety_after_stop_loss(tmp_path):
@@ -501,7 +501,7 @@ def test_restart_and_persistence_recovery(tmp_path):
         signal_id="SIG-PERSIST-3",
     )
     assert dup_req["success"] is False
-    assert dup_req["reason"] == "DUPLICATE_REQUEST_ID"
+    assert dup_req["reason"] in ("DUPLICATE_REQUEST_ID", "IDEMPOTENT_PAYLOAD_MISMATCH")
 
 
 def test_eod_cleanup_timestamp_separation(tmp_path):
@@ -562,6 +562,26 @@ def test_api_route_duplicate_prevention_and_cooldown(tmp_path, monkeypatch):
     isolated_engine.reset_account(initial_capital=200000.0)
     monkeypatch.setattr(pt_route, "paper_engine", isolated_engine)
 
+    class _MockLiveProvider:
+        is_authenticated = True
+        def get_provider_name(self):
+            return "angelone"
+        async def get_quote(self, sym):
+            return {
+                "symbol": sym,
+                "ltp": 100.0,
+                "currentPrice": 100.0,
+                "openPrice": 100.0,
+                "dayHigh": 110.0,
+                "dayLow": 90.0,
+                "previousClose": 100.0,
+                "timestamp": MarketCalendar.format_ist_timestamp(),
+                "dataStatus": "VERIFIED_LIVE",
+                "feedStatus": "VERIFIED_LIVE",
+                "provider": "angelone",
+            }
+    monkeypatch.setattr("app.data.providers.factory.get_market_data_provider", lambda: _MockLiveProvider())
+
     client = TestClient(app)
     auth_header = {"Authorization": f"Bearer {getattr(settings, 'OPERATOR_SECRET_KEY', '') or 'aivolve-internal-operator'}"}
 
@@ -618,10 +638,10 @@ def test_api_route_duplicate_prevention_and_cooldown(tmp_path, monkeypatch):
         "requestId": "API-REQ-1",
     }
     r3 = client.post("/api/paper-trading/open", json=payload3, headers=auth_header)
-    assert r3.status_code == 200
-    d3 = r3.json()
+    assert r3.status_code in (200, 409)
+    d3 = r3.json().get("detail", r3.json())
     assert d3["success"] is False
-    assert d3["reason"] == "DUPLICATE_REQUEST_ID"
+    assert d3["reason"] in ("DUPLICATE_REQUEST_ID", "IDEMPOTENT_PAYLOAD_MISMATCH")
 
     # Check cooldowns endpoint
     r_cd = client.get("/api/paper-trading/cooldowns", headers=auth_header)

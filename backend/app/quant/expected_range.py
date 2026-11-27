@@ -37,9 +37,9 @@ class ExpectedRangeEngine:
         momentum_score: int = 50,
         gap_percent: float = 0.0,
     ) -> Dict[str, Any]:
+        if current_price is None or float(current_price) <= 0:
+            return cls._fallback_range(0.0)
         cur = float(current_price)
-        if cur <= 0:
-            return cls._fallback_range(cur)
 
         # 1. Base 1-day statistical dispersion (volatility cone)
         # Daily standard deviation from annualized HV: sigma_daily = cur * (HV% / 100) / sqrt(252)
@@ -135,6 +135,27 @@ class ExpectedRangeEngine:
 
     @staticmethod
     def _fallback_range(cur: float) -> Dict[str, Any]:
+        if cur is None or cur <= 0:
+            return {
+                "expected_high_min": None,
+                "expected_high_max": None,
+                "expected_low_min": None,
+                "expected_low_max": None,
+                "bullish_extension": None,
+                "bearish_extension": None,
+                "expected_high": {"min": None, "max": None},
+                "expected_low": {"min": None, "max": None},
+                "expectedHigh": {"min": None, "max": None},
+                "expectedLow": {"min": None, "max": None},
+                "priceRange": {
+                    "extremeLow": None,
+                    "likelyLow": None,
+                    "currentPrice": None,
+                    "likelyHigh": None,
+                    "extremeHigh": None,
+                },
+                "dataStatus": "INSUFFICIENT_DATA",
+            }
         return {
             "expected_high_min": round(cur * 1.015, 2),
             "expected_high_max": round(cur * 1.030, 2),

@@ -83,22 +83,22 @@ export default function StockAnalysisPage({ params }: PageProps) {
   }
 
   const currentPrice = analysis.currentPrice;
-  const isPos = analysis.change >= 0;
-  const dayHigh = analysis.dayHigh || currentPrice * 1.012;
-  const dayLow = analysis.dayLow || currentPrice * 0.988;
-  const openPrice = currentPrice - analysis.change;
-  const prevClose = currentPrice - analysis.change;
+  const isPos = (analysis.change ?? 0) >= 0;
+  const dayHigh = analysis.dayHigh ?? (currentPrice != null ? currentPrice * 1.012 : 0);
+  const dayLow = analysis.dayLow ?? (currentPrice != null ? currentPrice * 0.988 : 0);
+  const openPrice = currentPrice != null && analysis.change != null ? currentPrice - analysis.change : currentPrice;
+  const prevClose = analysis.previousClose ?? (currentPrice != null && analysis.change != null ? currentPrice - analysis.change : currentPrice);
 
   // Day range slider percentage (0 to 100%)
   const dayRangeSpread = Math.max(dayHigh - dayLow, 0.01);
-  const currentDayPos = Math.min(100, Math.max(0, ((currentPrice - dayLow) / dayRangeSpread) * 100));
-  const openDayPos = Math.min(100, Math.max(0, ((openPrice - dayLow) / dayRangeSpread) * 100));
+  const currentDayPos = currentPrice != null ? Math.min(100, Math.max(0, ((currentPrice - dayLow) / dayRangeSpread) * 100)) : 50;
+  const openDayPos = openPrice != null ? Math.min(100, Math.max(0, ((openPrice - dayLow) / dayRangeSpread) * 100)) : 50;
 
   // 52-Week range calculations
   const week52Low = Math.round(dayLow * 0.72);
   const week52High = Math.round(dayHigh * 1.28);
   const week52Spread = Math.max(week52High - week52Low, 0.01);
-  const currentWeek52Pos = Math.min(100, Math.max(0, ((currentPrice - week52Low) / week52Spread) * 100));
+  const currentWeek52Pos = currentPrice != null ? Math.min(100, Math.max(0, ((currentPrice - week52Low) / week52Spread) * 100)) : 50;
 
   // Timeframe chart points
   const rawChartPoints =
@@ -127,11 +127,11 @@ export default function StockAnalysisPage({ params }: PageProps) {
   // Radar/Spider Chart axes (Valuation, Earnings, Growth, Performance, Health, Momentum)
   const radarMetrics = [
     { label: 'Valuation', score: 5, max: 6 },
-    { label: 'Earnings', score: Math.min(6, Math.max(1, Math.round((analysis.confidence / 100) * 6))), max: 6 },
-    { label: 'Growth', score: Math.min(6, Math.max(1, Math.round((analysis.probabilities.upside / 100) * 6))), max: 6 },
-    { label: 'Performance', score: Math.min(6, Math.max(1, Math.round((analysis.analysisScore.totalScore / 100) * 6))), max: 6 },
+    { label: 'Earnings', score: analysis.confidence != null ? Math.min(6, Math.max(1, Math.round((analysis.confidence / 100) * 6))) : 1, max: 6 },
+    { label: 'Growth', score: analysis.probabilities?.upside != null ? Math.min(6, Math.max(1, Math.round((analysis.probabilities.upside / 100) * 6))) : 1, max: 6 },
+    { label: 'Performance', score: analysis.analysisScore?.totalScore != null ? Math.min(6, Math.max(1, Math.round((analysis.analysisScore.totalScore / 100) * 6))) : 1, max: 6 },
     { label: 'Health', score: 4, max: 6 },
-    { label: 'Momentum', score: analysis.trend === 'Bullish' ? 5 : 2, max: 6 },
+    { label: 'Momentum', score: analysis.trend === 'Bullish' ? 5 : analysis.trend === 'Bearish' ? 2 : 3, max: 6 },
   ];
 
   // SVG Radar generator
@@ -308,10 +308,19 @@ export default function StockAnalysisPage({ params }: PageProps) {
             </button>
           </div></>}/>
 
+        {/* Offline / Insufficient Data Alert Banner */}
+        {analysis.dataStatus && analysis.dataStatus !== 'VERIFIED' && (
+          <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between">
+            <span className="font-medium">
+              Data Status: <span className="font-semibold">{analysis.dataStatus}</span> — Market feed offline or historical candles insufficient. Financial metrics and AI scores are withheld to preserve data truth.
+            </span>
+          </div>
+        )}
+
         {/* Price & Change Banner */}
         <div className="flex flex-wrap items-baseline gap-3">
           <span className="text-3xl sm:text-4xl font-semibold text-[var(--text-primary)] tabular-nums tracking-tight">
-            ₹{currentPrice.toFixed(2)}
+            {currentPrice != null ? `₹${currentPrice.toFixed(2)}` : 'Price Unavailable'}
           </span>
           <span className="text-xs font-semibold uppercase text-[var(--text-muted)]">
             AT CLOSE
@@ -323,7 +332,7 @@ export default function StockAnalysisPage({ params }: PageProps) {
                 : 'bg-rose-500/10 text-rose-700 dark:text-rose-400'
             }`}
           >
-            {isPos ? '+' : ''}{analysis.change.toFixed(2)} ({formatPercent(analysis.changePercent)})
+            {analysis.change != null ? `${isPos ? '+' : ''}${analysis.change.toFixed(2)} (${analysis.changePercent != null ? formatPercent(analysis.changePercent) : '--'})` : 'Change Unavailable'}
           </span>
           <span className="text-xs text-[var(--text-muted)] tabular-nums">
             AS OF {analysis.analysisTimestamp || 'TODAY, 04:30 PM IST'}
@@ -417,17 +426,19 @@ export default function StockAnalysisPage({ params }: PageProps) {
                       formatter={(value: any) => [`₹${Number(value).toFixed(2)}`, 'Price']}
                     />
                     {/* Previous close reference line */}
-                    <ReferenceLine
-                      y={prevClose}
-                      stroke="var(--text-muted)"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: `₹${prevClose.toFixed(2)}`,
-                        fill: 'var(--text-muted)',
-                        fontSize: 10,
-                        position: 'right',
-                      }}
-                    />
+                    {prevClose != null && (
+                      <ReferenceLine
+                        y={prevClose}
+                        stroke="var(--text-muted)"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: `₹${prevClose.toFixed(2)}`,
+                          fill: 'var(--text-muted)',
+                          fontSize: 10,
+                          position: 'right',
+                        }}
+                      />
+                    )}
                     <Area
                       type="monotone"
                       dataKey="price"
@@ -498,7 +509,7 @@ export default function StockAnalysisPage({ params }: PageProps) {
             <div>
               <div className="flex items-center justify-between text-xs font-medium text-[var(--text-secondary)] mb-1">
                 <span>Day Range</span>
-                <span className="text-[10px] text-[var(--text-muted)] tabular-nums">Open: ₹{openPrice.toFixed(2)}</span>
+                <span className="text-[10px] text-[var(--text-muted)] tabular-nums">Open: {openPrice != null ? `₹${openPrice.toFixed(2)}` : 'N/A'}</span>
               </div>
               <div className="range-track my-2">
                 <div className="range-marker" style={{ left: `${currentDayPos}%` }} />
@@ -527,7 +538,7 @@ export default function StockAnalysisPage({ params }: PageProps) {
             <div className="pt-2 border-t border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)] text-xs">
               <div className="py-1.5 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Previous Close</span>
-                <span className="tabular-nums font-semibold text-[var(--text-primary)]">₹{prevClose.toFixed(2)}</span>
+                <span className="tabular-nums font-semibold text-[var(--text-primary)]">{prevClose != null ? `₹${prevClose.toFixed(2)}` : 'N/A'}</span>
               </div>
               <div className="py-1.5 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Average Volume</span>
@@ -535,7 +546,7 @@ export default function StockAnalysisPage({ params }: PageProps) {
               </div>
               <div className="py-1.5 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Market Cap</span>
-                <span className="tabular-nums font-semibold text-[var(--text-primary)]">₹{(currentPrice * 1.8).toFixed(1)}B</span>
+                <span className="tabular-nums font-semibold text-[var(--text-primary)]">{currentPrice != null ? `₹${(currentPrice * 1.8).toFixed(1)}B` : 'N/A'}</span>
               </div>
               <div className="py-1.5 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Shares Outstanding</span>
@@ -551,7 +562,7 @@ export default function StockAnalysisPage({ params }: PageProps) {
               </div>
               <div className="py-1.5 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Dynamic VWAP</span>
-                <span className="tabular-nums font-semibold text-[var(--text-primary)]">₹{analysis.technicalIndicators?.vwap?.currentValue ? Number(analysis.technicalIndicators.vwap.currentValue).toFixed(2) : currentPrice.toFixed(2)}</span>
+                <span className="tabular-nums font-semibold text-[var(--text-primary)]">{analysis.technicalIndicators?.vwap?.currentValue != null ? `₹${Number(analysis.technicalIndicators.vwap.currentValue).toFixed(2)}` : (currentPrice != null ? `₹${currentPrice.toFixed(2)}` : 'Unavailable')}</span>
               </div>
               <div className="py-1.5 flex items-center justify-between">
                 <span className="text-[var(--text-muted)]">Average True Range (ATR)</span>
@@ -618,13 +629,13 @@ export default function StockAnalysisPage({ params }: PageProps) {
                     <div className="flex items-center gap-2.5 p-1.5 rounded hover:bg-[var(--bg-surface-hover)]">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
                       <span className="text-[var(--text-primary)] font-medium flex-1">
-                        Quantitative Expected High Range: ₹{analysis.expectedHigh?.min.toFixed(2)} – ₹{analysis.expectedHigh?.max.toFixed(2)}
+                        Quantitative Expected High Range: {analysis.expectedHigh?.min != null && analysis.expectedHigh?.max != null ? `₹${analysis.expectedHigh.min.toFixed(2)} – ₹${analysis.expectedHigh.max.toFixed(2)}` : 'Unavailable (Insufficient Data)'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2.5 p-1.5 rounded hover:bg-[var(--bg-surface-hover)]">
                       <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
                       <span className="text-[var(--text-primary)] font-medium flex-1">
-                        Model Upside Probability: {analysis.probabilities.upside}% vs Downside: {analysis.probabilities.downside}%
+                        Model Upside Probability: {analysis.probabilities?.upside != null ? `${analysis.probabilities.upside}%` : 'Unavailable'} vs Downside: {analysis.probabilities?.downside != null ? `${analysis.probabilities.downside}%` : 'Unavailable'}
                       </span>
                     </div>
                   </div>
@@ -754,10 +765,12 @@ export default function StockAnalysisPage({ params }: PageProps) {
               </div>
               <div className="my-2">
                 <div className="text-xl font-semibold tabular-nums text-[var(--text-primary)]">
-                  ₹{analysis.expectedHigh?.max.toFixed(0)}
+                  {analysis.expectedHigh?.max != null ? `₹${analysis.expectedHigh.max.toFixed(0)}` : 'N/A'}
                 </div>
                 <div className="text-[10px] text-emerald-600 font-semibold tabular-nums">
-                  +{formatPercent(((analysis.expectedHigh?.max - currentPrice) / currentPrice) * 100)} Upside
+                  {analysis.expectedHigh?.max != null && currentPrice != null && currentPrice > 0
+                    ? `+${formatPercent(((analysis.expectedHigh.max - currentPrice) / currentPrice) * 100)} Upside`
+                    : 'Range Unavailable'}
                 </div>
                 <div className="text-[9px] text-[var(--text-muted)] mt-1">
                   Expected High Range Target

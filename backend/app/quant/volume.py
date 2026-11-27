@@ -35,7 +35,10 @@ class VolumeAnalyzer:
         close = df["close"]
         cur_vol = float(vol.iloc[-1])
         avg_vol = float(vol.rolling(window=min(20, len(vol)), min_periods=1).mean().iloc[-1])
-        vol_ratio = round(cur_vol / avg_vol, 2) if avg_vol > 0 else 1.0
+        if avg_vol == 0:
+            vol_ratio = 0.0
+        else:
+            vol_ratio = round(cur_vol / avg_vol, 2)
 
         # OBV
         obv = cls.calculate_obv(df)

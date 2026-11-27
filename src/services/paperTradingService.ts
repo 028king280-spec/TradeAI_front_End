@@ -51,19 +51,30 @@ export interface AITradeEvaluation {
 
 export interface WhatAiLearnedData {
   totalTradesTrained: number;
+  totalTrainingSamples?: number;
   lastTrainedIst: string;
+  governanceNote?: string;
+  evaluationWindow?: string;
   models: {
     xgboost: {
-      accuracyPct: number;
-      rocAuc: number;
-      featureImportance: Record<string, number>;
-      status: string;
+      accuracy?: string | null;
+      accuracyPct?: number | null;
+      rocAuc?: number | null;
+      featureImportance?: Record<string, number>;
+      status?: string;
+      metricClassification?: string;
+      validationMethod?: string;
+      sampleSize?: number;
     };
     neuralNetwork: {
-      accuracyPct: number;
-      hiddenLayers: string;
-      iterations: number;
-      status: string;
+      accuracy?: string | null;
+      accuracyPct?: number | null;
+      hiddenLayers?: string;
+      iterations?: number;
+      status?: string;
+      metricClassification?: string;
+      validationMethod?: string;
+      sampleSize?: number;
     };
   };
   bestPerformingSetups: Array<{
@@ -140,6 +151,16 @@ export interface PaperTradingState {
 
 const STORAGE_KEY = 'aivolve_paper_trading_state_v1';
 const DEFAULT_CAPITAL = 100000.0;
+function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (typeof window !== 'undefined') {
+    const sessionToken = localStorage.getItem('aivolve_user_session_token') || sessionStorage.getItem('aivolve_user_session_token');
+    if (sessionToken) {
+      headers['X-AIVOLVE-USER-SESSION'] = sessionToken;
+    }
+  }
+  return headers;
+}
 const API_AUTH_HEADERS = { 'Content-Type': 'application/json' };
 
 class PaperTradingManager {
@@ -216,9 +237,37 @@ class PaperTradingManager {
   }
 
   /**
+   * Evaluates whether an option contract expiry string (e.g. '23NOV2026') has already passed.
+   */
+  public isContractExpired(expiryStr?: string | null): boolean {
+    if (!expiryStr) return false;
+    const match = expiryStr.trim().match(/^(\d{1,2})([A-Za-z]{3})(\d{4})$/);
+    if (!match) return false;
+    const day = parseInt(match[1], 10);
+    const monthStr = match[2].toUpperCase();
+    const year = parseInt(match[3], 10);
+    const months: Record<string, number> = {
+      JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
+      JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11,
+    };
+    const month = months[monthStr];
+    if (month === undefined) return false;
+    const expDate = new Date(year, month, day, 15, 30, 0);
+    return new Date() > expDate;
+  }
+
+  /**
    * 1-Click Execution from an OptionTradeSetup.
    */
   public openPosition(setup: OptionTradeSetup, lots: number = 1): { success: boolean; message: string; position?: PaperPosition } {
+    // Expired Contract Gate (Fail-closed)
+    if (this.isContractExpired(setup.expiry)) {
+      return {
+        success: false,
+        message: `Paper trade rejected: Contract '${setup.contractSymbol}' expired on ${setup.expiry}. Orders cannot be placed on expired derivative contracts. Revalidation required.`,
+      };
+    }
+
     // SENSEX Governance Lock Invariant
     if (setup.index && (setup.index.includes('SENSEX') || setup.index.includes('BSE'))) {
       return {
@@ -274,7 +323,7 @@ class PaperTradingManager {
     if (typeof window !== 'undefined') {
       fetch('/api/paper-trading/open', {
         method: 'POST',
-        headers: API_AUTH_HEADERS,
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           instrument: setup.index,
           contractSymbol: setup.contractSymbol,
@@ -324,11 +373,37 @@ class PaperTradingManager {
             this.state.positions.unshift(admittedPos);
             this.saveState();
           } else {
-            console.warn('Backend rejected paper order:', d?.message || 'Rejected by risk engine');
+            const errReason = d?.message || d?.detail?.message || 'Rejected by backend risk engine';
+            console.warn('Backend rejected paper order:', errReason);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(
+                new CustomEvent('aivolve:paper-trading-error', {
+                  detail: {
+                    message: errReason,
+                    code: d?.code || d?.status || 'REJECTED',
+                    contractSymbol: setup.contractSymbol,
+                  },
+                })
+              );
+            }
             this.notify();
           }
         })
-        .catch((err) => console.warn('Error sending paper order to backend:', err))
+        .catch((err) => {
+          const errMsg = err?.message || 'Network error connecting to paper trading service';
+          console.warn('Error sending paper order to backend:', err);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('aivolve:paper-trading-error', {
+                detail: {
+                  message: errMsg,
+                  code: 'NETWORK_ERROR',
+                  contractSymbol: setup.contractSymbol,
+                },
+              })
+            );
+          }
+        })
         .finally(() => {
           this.inFlightContracts.delete(setup.contractSymbol);
         });
@@ -359,47 +434,44 @@ class PaperTradingManager {
     const pnlPct = round(((exitPrice - pos.entryPremium) / pos.entryPremium) * 100.0, 2);
 
     const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true });
+    const closeRequestId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `REQ-CLOSE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-    pos.exitPremium = exitPrice;
-    pos.pnl = realizedPnl;
-    pos.pnlPercent = pnlPct;
-    pos.closedAt = nowStr;
-    pos.exitReason = exitReason;
-    pos.status = realizedPnl > 0.01 ? 'TARGET1_HIT' : (realizedPnl < -0.01 ? 'STOPPED_OUT' : 'CLOSED_MANUALLY');
-
-    // Update balances & analytics
-    this.state.balance = round(this.state.balance + grossReturn, 2);
-    this.state.totalRealizedPnl = round(this.state.totalRealizedPnl + realizedPnl, 2);
-    if (realizedPnl > 0.01) {
-      this.state.winCount += 1;
-    } else if (realizedPnl < -0.01) {
-      this.state.lossCount += 1;
-    }
-
-    // Move to closed trades
-    this.state.positions.splice(idx, 1);
-    this.state.closedTrades.unshift(pos);
-    this.saveState();
-
-    // Asynchronously send feedback to Machine Learning strategy learner
-    this.sendMlFeedback(pos);
-
-    // Asynchronously notify backend paper trading engine
+    // Asynchronously notify backend paper trading engine; only update local state when backend confirms
     if (typeof window !== 'undefined') {
       fetch('/api/paper-trading/close', {
         method: 'POST',
-        headers: API_AUTH_HEADERS,
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           positionId: pos.id,
           exitPrice: exitPrice,
           exitReason: exitReason,
+          requestId: closeRequestId,
         }),
-      }).catch((err) => console.warn('Notice syncing close paper trade to backend:', err));
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            console.warn(`Backend close rejected position ${pos.id}:`, errData?.message || `HTTP ${res.status}`);
+            this.notify();
+            return;
+          }
+          const d = await res.json();
+          if (d && d.success) {
+            await this.syncWithBackend();
+          } else {
+            console.warn('Backend rejected close:', d?.message);
+            this.notify();
+          }
+        })
+        .catch((err) => {
+          console.warn('Error syncing close paper trade to backend:', err);
+          this.notify();
+        });
     }
 
     return {
       success: true,
-      message: `Bech Diya (Sold): ${pos.contractSymbol} @ ₹${exitPrice.toFixed(2)} at ${nowStr}. P&L: ₹${realizedPnl >= 0 ? '+' : ''}${realizedPnl.toLocaleString('en-IN')} (${pnlPct >= 0 ? '+' : ''}${pnlPct}%).`,
+      message: `Close order dispatched for ${pos.contractSymbol} @ ₹${exitPrice.toFixed(2)} at ${nowStr}. Awaiting backend confirmation.`,
     };
   }
 
@@ -477,6 +549,14 @@ class PaperTradingManager {
     }
     this.inFlightContracts.add(signal.contractSymbol);
 
+    if (this.isContractExpired(signal.expiry)) {
+      this.inFlightContracts.delete(signal.contractSymbol);
+      return {
+        success: false,
+        message: `Paper trade rejected: Contract '${signal.contractSymbol}' expired on ${signal.expiry}. Orders cannot be placed on expired derivative contracts. Revalidation required.`,
+      };
+    }
+
     if (signal.signalState === 'NO_TRADE' || signal.bias === 'NONE') {
       this.inFlightContracts.delete(signal.contractSymbol);
       return {
@@ -519,38 +599,11 @@ class PaperTradingManager {
     const target1 = signal.target1 > 0 ? signal.target1 : round(entryPrice * 1.30, 1);
     const target2 = signal.target2 > 0 ? signal.target2 : round(entryPrice * 1.60, 1);
 
-    const newPosition: PaperPosition = {
-      id: posId,
-      symbol: signal.index,
-      contractSymbol: signal.contractSymbol,
-      bias: signal.bias === 'PE' ? 'PE' : 'CE',
-      strike: signal.strike,
-      expiry: signal.expiry,
-      entryPremium: entryPrice,
-      currentPremium: entryPrice,
-      stopLoss: stopLoss,
-      target1: target1,
-      target2: target2,
-      lots: lots,
-      lotSize: lotSize,
-      totalQuantity: totalQty,
-      marginUsed: marginRequired,
-      pnl: 0.0,
-      pnlPercent: 0.0,
-      smcModel: 'Signal Activation Engine',
-      status: 'OPEN',
-      openedAt: nowStr,
-    };
-
-    this.state.balance = round(this.state.balance - marginRequired, 2);
-    this.state.positions.unshift(newPosition);
-    this.saveState();
-
-    // Asynchronously sync with backend so backend portfolio and broker quote engine knows about this position
+    // Backend-authoritative order placement: Send order to backend and only admit position upon backend approval
     if (typeof window !== 'undefined') {
       fetch('/api/paper-trading/open', {
         method: 'POST',
-        headers: API_AUTH_HEADERS,
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           instrument: signal.index,
           contractSymbol: signal.contractSymbol,
@@ -561,40 +614,58 @@ class PaperTradingManager {
           positionType: 'BUY',
           lots: lots,
           lotSize: lotSize,
-          stopLoss: newPosition.stopLoss,
-          target1: newPosition.target1,
-          target2: newPosition.target2,
-          strategy: newPosition.smcModel,
+          stopLoss: stopLoss,
+          target1: target1,
+          target2: target2,
+          strategy: 'Signal Activation Engine',
           requestId: requestId,
           signalId: signalId,
           instrumentToken: instrumentToken,
-          marketFeatures: {
-            allowAfterHoursSimulation: true,
-            isTradeQualified: true,
-            dataStatus: 'VERIFIED_LIVE',
-          },
         }),
       })
-        .then((r) => r.json())
-        .then((d) => {
+        .then(async (res) => {
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            console.warn('Backend rejected paper order:', errData?.message || `HTTP ${res.status}`);
+            this.notify();
+            return;
+          }
+          const d = await res.json();
           if (d && d.success && d.position && d.position.id) {
-            const found = this.state.positions.find((p) => p.id === posId || p.contractSymbol === signal.contractSymbol);
-            if (found) {
-              found.id = d.position.id;
-              this.saveState();
-            }
-          } else if (d && !d.success) {
-            console.warn('Backend rejected paper order:', d.message);
-            // Revert state if backend rejected with a hard error
-            const idx = this.state.positions.findIndex((p) => p.id === posId);
-            if (idx !== -1) {
-              this.state.positions.splice(idx, 1);
-              this.state.balance = round(this.state.balance + marginRequired, 2);
-              this.saveState();
-            }
+            const admittedPos: PaperPosition = {
+              id: d.position.id,
+              symbol: signal.index,
+              contractSymbol: signal.contractSymbol,
+              bias: signal.bias === 'PE' ? 'PE' : 'CE',
+              strike: signal.strike,
+              expiry: signal.expiry,
+              entryPremium: entryPrice,
+              currentPremium: entryPrice,
+              stopLoss: d.position.stopLoss || stopLoss,
+              target1: d.position.target1 || target1,
+              target2: d.position.target2 || target2,
+              lots: lots,
+              lotSize: lotSize,
+              totalQuantity: totalQty,
+              marginUsed: marginRequired,
+              pnl: 0.0,
+              pnlPercent: 0.0,
+              smcModel: 'Signal Activation Engine',
+              status: 'OPEN',
+              openedAt: d.position.entryTimestamp || nowStr,
+            };
+            this.state.balance = round(this.state.balance - marginRequired, 2);
+            this.state.positions.unshift(admittedPos);
+            this.saveState();
+          } else {
+            console.warn('Backend rejected paper order:', d?.message || 'Rejected by risk engine');
+            this.notify();
           }
         })
-        .catch((err) => console.warn('Notice syncing signal paper trade to backend:', err))
+        .catch((err) => {
+          console.warn('Notice syncing signal paper trade to backend:', err);
+          this.notify();
+        })
         .finally(() => {
           this.inFlightContracts.delete(signal.contractSymbol);
         });
@@ -604,8 +675,7 @@ class PaperTradingManager {
 
     return {
       success: true,
-      message: `Kharid Liya (Bought): ${lots} Lot (${totalQty} Qty) of ${signal.contractSymbol} @ ₹${entryPrice.toFixed(2)} at ${nowStr}.`,
-      position: newPosition,
+      message: `Paper order dispatched: ${lots} Lot (${totalQty} Qty) of ${signal.contractSymbol} @ ₹${entryPrice.toFixed(2)}. Awaiting backend risk approval.`,
     };
   }
 
@@ -849,8 +919,8 @@ class PaperTradingManager {
             lotSize: p.lotSize,
             totalQuantity: p.quantity,
             marginUsed: p.entryPremium * p.quantity,
-            pnl: p.netPnl || p.grossPnl || 0.0,
-            pnlPercent: p.pnlPercent || 0.0,
+            pnl: p.netPnl != null ? p.netPnl : (p.grossPnl != null ? p.grossPnl : 0.0),
+            pnlPercent: p.pnlPercent != null ? p.pnlPercent : 0.0,
             grossPnl: p.grossPnl,
             netPnl: p.netPnl,
             statutoryCosts: p.statutoryCosts,
@@ -883,8 +953,27 @@ class PaperTradingManager {
     return this.getState();
   }
 
+  public async ensureSession(): Promise<string | null> {
+    if (typeof window === 'undefined') return null;
+    let token = localStorage.getItem('aivolve_user_session_token') || sessionStorage.getItem('aivolve_user_session_token');
+    if (!token) {
+      try {
+        const res = await fetch('/api/auth/session');
+        const data = await res.json();
+        if (data.success && data.token) {
+          token = data.token;
+          localStorage.setItem('aivolve_user_session_token', token as string);
+        }
+      } catch (err) {
+        console.warn('Failed to auto-acquire session token:', err);
+      }
+    }
+    return token;
+  }
+
   /**
    * Open simulated trade on backend engine.
+   * Authoritative: Never falls back to local simulation upon backend error or rejection.
    */
   public async openPositionBackend(params: {
     instrument: string;
@@ -902,64 +991,152 @@ class PaperTradingManager {
     strategy?: string;
     ictSetup?: string;
     marketFeatures?: Record<string, any>;
-  }): Promise<{ success: boolean; message: string; position?: PaperPosition }> {
+    requestId?: string;
+  }): Promise<{ success: boolean; status?: string; message: string; position?: PaperPosition; requestId?: string }> {
+    await this.ensureSession();
+    const requestId = params.requestId || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `REQ-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+    if (this.isContractExpired(params.expiry)) {
+      return {
+        success: false,
+        status: 'CONTRACT_EXPIRED',
+        message: `Paper trade rejected: Contract '${params.contractSymbol}' expired on ${params.expiry}. Orders cannot be placed on expired derivative contracts. Revalidation required.`,
+        requestId,
+      };
+    }
+
+    const payload = { ...params, requestId };
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+
     try {
       const res = await fetch('/api/paper-trading/open', {
         method: 'POST',
-        headers: API_AUTH_HEADERS,
-        body: JSON.stringify(params),
+        headers: getAuthHeaders(),
+        body: JSON.stringify(payload),
+        signal: controller?.signal,
       });
-      const data = await res.json();
+
+      if (timeoutId) clearTimeout(timeoutId);
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        return {
+          success: false,
+          status: data?.status || data?.code || `HTTP_${res.status}`,
+          message: data?.message || data?.detail?.message || `Backend rejected order with HTTP ${res.status}`,
+          requestId,
+        };
+      }
+
       if (data && data.success) {
         await this.syncWithBackend();
-        return { success: true, message: data.message, position: data.position };
+        return { success: true, status: 'OPEN', message: data.message, position: data.position, requestId };
       }
-    } catch (e) {
-      console.warn('Backend open failed, falling back to local simulation:', e);
+
+      if (data && data.isIdempotentReplay && data.position) {
+        await this.syncWithBackend();
+        return { success: true, status: 'IDEMPOTENT_REPLAY', message: data.message, position: data.position, requestId };
+      }
+
+      return {
+        success: false,
+        status: data?.status || data?.code || data?.reason || 'BACKEND_REJECTED',
+        message: data?.message || 'Backend rejected paper order',
+        requestId,
+      };
+    } catch (e: any) {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (e?.name === 'AbortError' || e?.message?.includes('aborted')) {
+        return {
+          success: false,
+          status: 'UNKNOWN_OUTCOME',
+          message: `Order submission timed out (8s) awaiting backend confirmation. Position state is unknown; reconcile via requestId '${requestId}'.`,
+          requestId,
+        };
+      }
+      return {
+        success: false,
+        status: 'NETWORK_ERROR',
+        message: `Backend open connection error: ${e?.message || 'Network failure'}`,
+        requestId,
+      };
     }
-    // Fallback to local
-    return this.openPosition({
-      index: params.instrument,
-      contractSymbol: params.contractSymbol,
-      bias: params.bias,
-      strike: params.strike,
-      expiry: params.expiry,
-      currentPremium: params.entryPremium,
-      stopLoss: params.stopLoss,
-      target1: params.target1,
-      target2: params.target2,
-    } as any, params.lots);
   }
 
   /**
    * Close simulated trade on backend engine with full statutory fee calculation & AI review.
+   * Authoritative: Never executes locally upon backend error, rejection or timeout.
    */
   public async closePositionBackend(
     positionId: string,
     exitPrice?: number,
-    exitReason: string = 'Manually Closed'
-  ): Promise<{ success: boolean; message: string }> {
+    exitReason: string = 'Manually Closed',
+    requestId?: string
+  ): Promise<{ success: boolean; status?: string; message: string; requestId?: string }> {
+    const cleanReqId = requestId || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `CLOSE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const pos = this.state.positions.find((p) => p.id === positionId);
+    const actualExit = exitPrice !== undefined ? exitPrice : (pos?.currentPremium || 0.0);
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+
     try {
-      const pos = this.state.positions.find((p) => p.id === positionId);
-      const actualExit = exitPrice !== undefined ? exitPrice : (pos?.currentPremium || 0.0);
       const res = await fetch('/api/paper-trading/close', {
         method: 'POST',
-        headers: API_AUTH_HEADERS,
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           positionId: positionId,
           exitPrice: actualExit,
           exitReason: exitReason,
+          requestId: cleanReqId,
         }),
+        signal: controller?.signal,
       });
-      const data = await res.json();
+
+      if (timeoutId) clearTimeout(timeoutId);
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        return {
+          success: false,
+          status: data?.status || data?.code || `HTTP_${res.status}`,
+          message: data?.message || data?.detail?.message || `Backend rejected position closure with HTTP ${res.status}`,
+          requestId: cleanReqId,
+        };
+      }
+
       if (data && data.success) {
         await this.syncWithBackend();
-        return { success: true, message: data.message };
+        return { success: true, status: 'CLOSED', message: data.message, requestId: cleanReqId };
       }
-    } catch (e) {
-      console.warn('Backend close failed, executing locally:', e);
+
+      return {
+        success: false,
+        status: data?.status || data?.code || data?.reason || 'BACKEND_REJECTED',
+        message: data?.message || 'Backend rejected position closure',
+        requestId: cleanReqId,
+      };
+    } catch (e: any) {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (e?.name === 'AbortError' || e?.message?.includes('aborted')) {
+        return {
+          success: false,
+          status: 'UNKNOWN_OUTCOME',
+          message: `Position close timed out (8s) awaiting backend confirmation. Position state is unknown; reconcile via requestId '${cleanReqId}'.`,
+          requestId: cleanReqId,
+        };
+      }
+      return {
+        success: false,
+        status: 'NETWORK_ERROR',
+        message: `Backend close connection error: ${e?.message || 'Network failure'}`,
+        requestId: cleanReqId,
+      };
     }
-    return this.closePosition(positionId, exitPrice, exitReason);
   }
 
   /**
@@ -969,30 +1146,89 @@ class PaperTradingManager {
     positionId: string,
     exitLots: number = 1,
     exitPrice?: number,
-    exitLabel: string = 'Target 1 Hit (50% Partial)'
-  ): Promise<{ success: boolean; message: string }> {
+    exitLabel: string = 'Target 1 Hit (50% Partial)',
+    requestId?: string
+  ): Promise<{ success: boolean; status?: string; message: string; requestId?: string }> {
+    const cleanReqId = requestId || (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `PARTIAL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    const pos = this.state.positions.find((p) => p.id === positionId);
+    const actualExit = exitPrice !== undefined ? exitPrice : (pos?.currentPremium || 0.0);
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+
     try {
-      const pos = this.state.positions.find((p) => p.id === positionId);
-      const actualExit = exitPrice !== undefined ? exitPrice : (pos?.currentPremium || 0.0);
       const res = await fetch('/api/paper-trading/partial-exit', {
         method: 'POST',
-        headers: API_AUTH_HEADERS,
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           positionId: positionId,
           exitLots: exitLots,
           exitPrice: actualExit,
           exitLabel: exitLabel,
+          requestId: cleanReqId,
         }),
+        signal: controller?.signal,
       });
-      const data = await res.json();
+
+      if (timeoutId) clearTimeout(timeoutId);
+
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok) {
+        return {
+          success: false,
+          status: data?.status || data?.code || `HTTP_${res.status}`,
+          message: data?.message || data?.detail?.message || `Backend rejected partial exit with HTTP ${res.status}`,
+          requestId: cleanReqId,
+        };
+      }
+
       if (data && data.success) {
         await this.syncWithBackend();
-        return { success: true, message: data.message };
+        return { success: true, status: 'PARTIALLY_CLOSED', message: data.message, requestId: cleanReqId };
+      }
+
+      return {
+        success: false,
+        status: data?.status || data?.code || data?.reason || 'BACKEND_REJECTED',
+        message: data?.message || 'Backend rejected partial exit',
+        requestId: cleanReqId,
+      };
+    } catch (e: any) {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (e?.name === 'AbortError' || e?.message?.includes('aborted')) {
+        return {
+          success: false,
+          status: 'UNKNOWN_OUTCOME',
+          message: `Partial exit timed out (8s) awaiting backend confirmation. Reconcile via requestId '${cleanReqId}'.`,
+          requestId: cleanReqId,
+        };
+      }
+      return {
+        success: false,
+        status: 'NETWORK_ERROR',
+        message: `Backend partial exit connection error: ${e?.message || 'Network failure'}`,
+        requestId: cleanReqId,
+      };
+    }
+  }
+
+  /**
+   * Authoritative reconciliation for in-doubt or timed-out request IDs.
+   */
+  public async reconcileUnknownOutcome(requestId: string): Promise<{ success: boolean; found: boolean; stage: string; data?: any }> {
+    try {
+      const res = await fetch(`/api/paper-trading/reconcile/${encodeURIComponent(requestId)}`, {
+        headers: getAuthHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return data;
       }
     } catch (e) {
-      console.warn('Backend partial exit failed:', e);
+      console.warn('Reconcile request failed:', e);
     }
-    return { success: false, message: 'Partial exit could not be executed on server.' };
+    return { success: false, found: false, stage: 'UNKNOWN' };
   }
 
   /**

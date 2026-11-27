@@ -84,3 +84,14 @@ class CacheService:
             except Exception:
                 pass
         _in_memory_cache.pop(key, None)
+
+    @classmethod
+    async def clear_all(cls):
+        global _in_memory_cache
+        _in_memory_cache.clear()
+        r = get_redis_client()
+        if r:
+            try:
+                r.flushdb()
+            except Exception:
+                pass

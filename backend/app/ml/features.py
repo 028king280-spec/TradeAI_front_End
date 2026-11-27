@@ -22,8 +22,9 @@ FEATURE_NAMES: List[str] = [
 class FeatureEngineer:
     """
     Feature engineering pipeline for Machine Learning and Quantitative models.
-    Strictly prevents look-ahead bias and future information leakage:
-    All features at index t are computed using data at or before t.
+    Strictly prevents look-ahead bias, future information leakage, and cross-symbol label contamination:
+    - All features at index t are computed using data at or before t.
+    - Forward return targets are calculated strictly WITHIN each instrument group.
     """
 
     FEATURE_NAMES: List[str] = FEATURE_NAMES
@@ -35,7 +36,37 @@ class FeatureEngineer:
         target: str = "next_30m_direction",
         horizon: int = 1
     ) -> Tuple[pd.DataFrame, pd.Series]:
-        feat = cls.extract_features(df)
+        if df.empty or len(df) < 25:
+            return pd.DataFrame(), pd.Series(dtype=int)
+
+        # Multi-symbol isolation: Process each symbol group independently
+        # to strictly eliminate cross-symbol label shift, cross-symbol indicators, and leakage.
+        if "symbol" in df.columns and df["symbol"].nunique() > 1:
+            x_list = []
+            y_list = []
+            for sym, sym_df in df.groupby("symbol", sort=False):
+                sym_sorted = sym_df.sort_values("timestamp") if "timestamp" in sym_df.columns else sym_df
+                if len(sym_sorted) >= 25:
+                    sym_x, sym_y = cls._create_labels_single(sym_sorted, target=target, horizon=horizon)
+                    if not sym_x.empty and not sym_y.empty:
+                        x_list.append(sym_x)
+                        y_list.append(sym_y)
+            if not x_list:
+                return pd.DataFrame(), pd.Series(dtype=int)
+            X = pd.concat(x_list)
+            y = pd.concat(y_list)
+            return X, y
+
+        return cls._create_labels_single(df, target=target, horizon=horizon)
+
+    @classmethod
+    def _create_labels_single(
+        cls,
+        df: pd.DataFrame,
+        target: str = "next_30m_direction",
+        horizon: int = 1
+    ) -> Tuple[pd.DataFrame, pd.Series]:
+        feat = cls._extract_features_single(df)
         if feat.empty:
             return pd.DataFrame(), pd.Series(dtype=int)
 
@@ -52,9 +83,25 @@ class FeatureEngineer:
         y = y.loc[valid_idx]
         return X, y
 
-    @staticmethod
-    def extract_features(df: pd.DataFrame) -> pd.DataFrame:
+    @classmethod
+    def extract_features(cls, df: pd.DataFrame) -> pd.DataFrame:
+        if df.empty or len(df) < 25:
+            return pd.DataFrame()
 
+        if "symbol" in df.columns and df["symbol"].nunique() > 1:
+            feat_list = []
+            for sym, sym_df in df.groupby("symbol", sort=False):
+                sym_sorted = sym_df.sort_values("timestamp") if "timestamp" in sym_df.columns else sym_df
+                if len(sym_sorted) >= 25:
+                    sym_feat = cls._extract_features_single(sym_sorted)
+                    if not sym_feat.empty:
+                        feat_list.append(sym_feat)
+            return pd.concat(feat_list) if feat_list else pd.DataFrame()
+
+        return cls._extract_features_single(df)
+
+    @staticmethod
+    def _extract_features_single(df: pd.DataFrame) -> pd.DataFrame:
         if df.empty or len(df) < 25:
             return pd.DataFrame()
 

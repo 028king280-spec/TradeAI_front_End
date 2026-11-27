@@ -52,12 +52,19 @@ class AnalysisService:
 
         # 1. Fetch Quote & Candles (unavailable states remain explicit)
         quote = await provider.get_quote(sym)
+        data_status = quote.get("dataStatus") or ("DATA_OFFLINE" if getattr(provider, "_is_logged_in", True) is False else "LIVE")
         raw_ltp = quote.get("currentPrice") if quote.get("currentPrice") is not None else quote.get("ltp")
-        current_price = float(raw_ltp) if raw_ltp is not None else 0.0
-        open_price = float(quote.get("openPrice") or quote.get("open", current_price))
-        prev_close = float(quote.get("previousClose") or quote.get("close", current_price))
-        day_high = float(quote.get("dayHigh") or quote.get("high", current_price))
-        day_low = float(quote.get("dayLow") or quote.get("low", current_price))
+        if raw_ltp is not None and float(raw_ltp) > 0:
+            current_price = float(raw_ltp)
+        elif data_status in ["DATA_OFFLINE", "DATA_UNAVAILABLE"]:
+            current_price = None
+        else:
+            current_price = float(raw_ltp) if raw_ltp is not None else None
+
+        open_price = float(quote["openPrice"]) if quote.get("openPrice") is not None else (float(quote["open"]) if quote.get("open") is not None else current_price)
+        prev_close = float(quote["previousClose"]) if quote.get("previousClose") is not None else (float(quote["close"]) if quote.get("close") is not None else current_price)
+        day_high = float(quote["dayHigh"]) if quote.get("dayHigh") is not None else (float(quote["high"]) if quote.get("high") is not None else current_price)
+        day_low = float(quote["dayLow"]) if quote.get("dayLow") is not None else (float(quote["low"]) if quote.get("low") is not None else current_price)
 
         to_dt = datetime.now(timezone.utc)
         from_dt = to_dt - timedelta(days=220)  # Sufficient for 200 EMA
@@ -71,8 +78,60 @@ class AnalysisService:
         volume_eval = VolumeAnalyzer.analyze_volume(df_daily)
         price_action = PriceActionAnalyzer.analyze_structure(df_daily)
 
+        # Trend Determination (safe when indicators lack sufficient warmup candles)
+        ema20_val = technical.get("ema20", {}).get("currentValue")
+        rsi_val = technical.get("rsi", {}).get("currentValue")
+        if data_status in ["DATA_OFFLINE", "DATA_UNAVAILABLE"]:
+            trend = "DATA_OFFLINE"
+        elif df_daily is None or df_daily.empty:
+            trend = "INSUFFICIENT_DATA"
+        elif ema20_val is not None and rsi_val is not None and current_price:
+            if current_price >= ema20_val and rsi_val >= 50:
+                trend = "Bullish"
+            elif current_price < ema20_val and rsi_val < 45:
+                trend = "Bearish"
+            else:
+                trend = "Neutral"
+        elif ema20_val is None or rsi_val is None:
+            trend = "INSUFFICIENT_DATA"
+        else:
+            trend = "Neutral"
+
         # 3. Support & Resistance Structural Levels
         sr_levels = SupportResistanceEngine.calculate_levels(df_daily)
+
+        # 3.1 Advanced Technical Intelligence (Fibonacci, Supply & Demand, Geometric Patterns, Confluence)
+        from app.quant.fibonacci import FibonacciEngine
+        from app.quant.supply_demand import SupplyDemandEngine
+        from app.quant.patterns import AdvancedPatternEngine
+        from app.quant.technical_confluence import TechnicalConfluenceEngine
+
+        fibonacci_analysis = FibonacciEngine.calculate_retracement(
+            df_daily,
+            current_price=current_price,
+            timeframe="1d",
+        )
+        supply_demand_zones = SupplyDemandEngine.detect_zones(
+            df_daily,
+            current_price=current_price,
+            timeframe="1d",
+        )
+        stock_patterns = AdvancedPatternEngine.detect_patterns(
+            df_daily,
+            symbol=sym,
+            timeframe="1d",
+        )
+        technical_confluence = TechnicalConfluenceEngine.evaluate_confluence(
+            candles_df=df_daily,
+            current_price=current_price,
+            fibonacci_data=fibonacci_analysis,
+            patterns_data=stock_patterns,
+            supply_demand_zones=supply_demand_zones,
+            technical_indicators=technical,
+            sr_levels=sr_levels,
+            timeframe="1d",
+            htf_trend=trend,
+        )
 
         # 4. Market Context & Sector Analysis
         indices = await provider.get_all_indices()
@@ -83,55 +142,74 @@ class AnalysisService:
         stock_sector = quote.get("sector", "Diversified")
         sector_eval = SectorStrengthEngine.evaluate_sector(sym, quote.get("changePercent", 0.0), sector_data)
 
-        # Trend Determination
-        trend = "Bullish" if current_price >= technical["ema20"]["currentValue"] and technical["rsi"]["currentValue"] >= 50 else (
-            "Bearish" if current_price < technical["ema20"]["currentValue"] and technical["rsi"]["currentValue"] < 45 else "Neutral"
-        )
-
         # 5. Deterministic Expected High & Low Range Engine
-        expected_range = ExpectedRangeEngine.calculate_range(
-            current_price=current_price,
-            atr=technical["atr"]["currentValue"],
-            annualized_hv=volatility["annualized_hv"],
-            pdh=price_action["pdh"],
-            pdl=price_action["pdl"],
-            day_high=day_high,
-            day_low=day_low,
-            vwap=technical["vwap"]["currentValue"],
-            support_levels=sr_levels,
-            resistance_levels=sr_levels,
-            market_bias=market_ctx["bias"],
-            sector_score=sector_eval["sector_score"],
-            volume_ratio=volume_eval["volume_ratio"],
-            momentum_score=momentum["score"],
-            gap_percent=price_action["gap_percent"],
-        )
+        vwap_val = technical.get("vwap", {}).get("currentValue")
+        atr_val = technical.get("atr", {}).get("currentValue")
+        if current_price and current_price > 0 and not df_daily.empty:
+            expected_range = ExpectedRangeEngine.calculate_range(
+                current_price=current_price,
+                atr=atr_val if atr_val is not None else (current_price * 0.015),
+                annualized_hv=volatility.get("annualized_hv") or volatility.get("historical_volatility", 18.0),
+                pdh=price_action["pdh"],
+                pdl=price_action["pdl"],
+                day_high=day_high or current_price,
+                day_low=day_low or current_price,
+                vwap=vwap_val if vwap_val is not None else current_price,
+                support_levels=sr_levels,
+                resistance_levels=sr_levels,
+                market_bias=market_ctx["bias"],
+                sector_score=sector_eval["sector_score"],
+                volume_ratio=volume_eval["volume_ratio"],
+                momentum_score=momentum["score"],
+                gap_percent=price_action["gap_percent"],
+            )
+        else:
+            expected_range = ExpectedRangeEngine._fallback_range(0.0)
 
         # 6. Model-Estimated Probabilities & Scenarios
-        probabilities = ProbabilityEngine.estimate_probabilities(
-            rsi=technical["rsi"]["currentValue"],
-            is_above_vwap=current_price >= technical["vwap"]["currentValue"],
-            is_breakout=price_action["is_breakout"],
-            is_breakdown=price_action["is_breakdown"],
-            volume_ratio=volume_eval["volume_ratio"],
-            momentum_score=momentum["score"],
-            market_bias=market_ctx["bias"],
-            sector_score=sector_eval["sector_score"],
-        )
-        scenarios = ScenarioEngine.generate(current_price, expected_range, sr_levels, trend, technical["atr"]["currentValue"])
+        if rsi_val is not None and vwap_val is not None and current_price and not df_daily.empty:
+            probabilities = ProbabilityEngine.estimate_probabilities(
+                rsi=rsi_val,
+                is_above_vwap=(current_price >= vwap_val),
+                is_breakout=price_action["is_breakout"],
+                is_breakdown=price_action["is_breakdown"],
+                volume_ratio=volume_eval["volume_ratio"],
+                momentum_score=momentum["score"],
+                market_bias=market_ctx["bias"],
+                sector_score=sector_eval["sector_score"],
+            )
+            scenarios = ScenarioEngine.generate(current_price, expected_range, sr_levels, trend, atr_val if atr_val is not None else (current_price * 0.015))
+        else:
+            probabilities = {
+                "upside": None,
+                "downside": None,
+                "neutral": None,
+                "upside_probability": None,
+                "downside_probability": None,
+                "neutral_probability": None,
+                "dataStatus": "DATA_OFFLINE" if data_status == "DATA_OFFLINE" else "INSUFFICIENT_DATA",
+            }
+            scenarios = ScenarioEngine._insufficient_data_scenarios()
 
         # 7. 7-Factor Institutional Scoring
-        score_eval = ScoringEngine.calculate_score(
-            technical_data=technical,
-            market_data=market_ctx,
-            momentum_data=momentum,
-            volume_data=volume_eval,
-            sector_data=sector_eval,
-            price_action_data=price_action,
-            volatility_data=volatility,
-            signal_type="CALL" if probabilities["upside"] >= probabilities["downside"] else "PUT",
-        )
-        analysis_score = score_eval["totalScore"]
+        if current_price and not df_daily.empty:
+            score_eval = ScoringEngine.calculate_score(
+                technical_data=technical,
+                market_data=market_ctx,
+                momentum_data=momentum,
+                volume_data=volume_eval,
+                sector_data=sector_eval,
+                price_action_data=price_action,
+                volatility_data=volatility,
+                signal_type="CALL" if (probabilities.get("upside") is not None and probabilities.get("downside") is not None and probabilities["upside"] >= probabilities["downside"]) else "NEUTRAL",
+            )
+            analysis_score = score_eval["totalScore"]
+            score_status = score_eval["status"]
+            score_categories = score_eval["categories"]
+        else:
+            analysis_score = None
+            score_status = "DATA_OFFLINE" if data_status == "DATA_OFFLINE" else "INSUFFICIENT_DATA"
+            score_categories = []
 
         # 8. Volume Analysis
         if not df_daily.empty and "volume" in df_daily.columns:
@@ -213,8 +291,8 @@ class AnalysisService:
             "category": quote.get("category", "Large Cap"),
             "sector": stock_sector,
             "currentPrice": current_price,
-            "change": quote.get("change", 0.0),
-            "changePercent": quote.get("changePercent", 0.0),
+            "change": quote.get("change") if quote.get("change") is not None else (0.0 if current_price is not None else None),
+            "changePercent": quote.get("changePercent") if quote.get("changePercent") is not None else (0.0 if current_price is not None else None),
             "dayHigh": day_high,
             "dayLow": day_low,
             "volume": vol_analysis["currentVolume"],
@@ -222,20 +300,24 @@ class AnalysisService:
             "trend": trend,
             "analysisScore": {
                 "totalScore": analysis_score,
-                "status": score_eval["status"],
-                "categories": score_eval["categories"],
+                "status": score_status,
+                "categories": score_categories,
             },
             "confidence": analysis_score,
-            "expectedHigh": expected_range["expectedHigh"],
-            "expectedLow": expected_range["expectedLow"],
+            "expectedHigh": expected_range.get("expectedHigh"),
+            "expectedLow": expected_range.get("expectedLow"),
             "probabilities": probabilities,
             "currentBias": trend,
-            "priceRange": expected_range["priceRange"],
+            "priceRange": expected_range.get("priceRange"),
             "bullishScenario": scenarios["bullishScenario"],
             "baseScenario": scenarios["baseScenario"],
             "bearishScenario": scenarios["bearishScenario"],
             "outlookChanges": scenarios["outlookChanges"],
             "supportResistance": sr_levels,
+            "fibonacci": fibonacci_analysis,
+            "supplyDemandZones": supply_demand_zones,
+            "patterns": stock_patterns,
+            "technicalConfluence": technical_confluence,
             "technicalIndicators": technical,
             "volumeAnalysis": vol_analysis,
             "marketContext": {
@@ -254,12 +336,14 @@ class AnalysisService:
             "aiInsights": ai_insights,
             "summary": (
                 f"{quote.get('companyName', sym)} ({sym}) is in a {trend.lower()} regime at ₹{current_price:.2f}. "
-                f"Quantitative score is {analysis_score}/100 ({score_eval['status']}). "
+                f"Quantitative score is {analysis_score}/100 ({score_status}). "
                 f"Expected high range: ₹{expected_range['expectedHigh']['min']:.2f}–₹{expected_range['expectedHigh']['max']:.2f}; "
                 f"Expected low range: ₹{expected_range['expectedLow']['min']:.2f}–₹{expected_range['expectedLow']['max']:.2f}."
+                if current_price is not None and expected_range.get("expectedHigh", {}).get("min") is not None
+                else f"Market data for {quote.get('companyName', sym)} ({sym}) is currently {data_status}. Quantitative indicators and scenario projections are unavailable."
             ),
             "chartData": chart_data,
-            "dataStatus": quote.get("dataStatus", "UNAVAILABLE"),
+            "dataStatus": data_status,
             "dataTimestamp": quote.get("timestamp"),
         }
 
@@ -272,7 +356,7 @@ class AnalysisService:
         cls,
         df_intraday: pd.DataFrame,
         df_daily: pd.DataFrame,
-        current_price: float,
+        current_price: Optional[float],
         expected_range: Dict[str, Any],
         sr_levels: List[Dict[str, Any]]
     ) -> Dict[str, List[Dict[str, Any]]]:
@@ -280,10 +364,10 @@ class AnalysisService:
         Formats multi-timeframe candle points (1D, 5D, 1M, 3M, 6M, 1Y)
         with VWAP, EMA20, EMA50, expected boundaries, and key levels.
         """
-        r1 = next((lvl["price"] for lvl in sr_levels if lvl["label"] == "Resistance 1"), current_price * 1.015)
-        s1 = next((lvl["price"] for lvl in sr_levels if lvl["label"] == "Support 1"), current_price * 0.985)
-        exp_high = expected_range["expectedHigh"]["max"]
-        exp_low = expected_range["expectedLow"]["min"]
+        r1 = next((lvl["price"] for lvl in sr_levels if lvl["label"] == "Resistance 1"), None)
+        s1 = next((lvl["price"] for lvl in sr_levels if lvl["label"] == "Support 1"), None)
+        exp_high = (expected_range.get("expectedHigh") or {}).get("max")
+        exp_low = (expected_range.get("expectedLow") or {}).get("min")
 
         def df_to_points(df: pd.DataFrame, is_intraday: bool = False) -> List[Dict[str, Any]]:
             points = []
@@ -295,14 +379,14 @@ class AnalysisService:
             ema50 = TechnicalIndicators.calculate_ema(close, 50)
             vwap = TechnicalIndicators.calculate_vwap(df_reset)
 
-
             for i in range(len(df_reset)):
                 row = df_reset.iloc[i]
                 t_label = row.get("time") if is_intraday and "time" in row else str(row["timestamp"])[:10]
+                vwap_val = round(float(vwap.iloc[i]), 2) if not vwap.empty and not pd.isna(vwap.iloc[i]) else None
                 points.append({
                     "time": t_label,
                     "price": round(float(row["close"]), 2),
-                    "vwap": round(float(vwap.iloc[i]), 2),
+                    "vwap": vwap_val,
                     "ema20": round(float(ema20.iloc[i]), 2),
                     "ema50": round(float(ema50.iloc[i]), 2),
                     "volume": int(row["volume"]),

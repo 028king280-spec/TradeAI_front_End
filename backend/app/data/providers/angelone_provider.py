@@ -12,9 +12,10 @@ import asyncio
 import hashlib
 import time
 import struct
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, time as dt_time
 from typing import List, Dict, Any, Optional
 import httpx
+import numpy as np
 import pandas as pd
 
 from app.core.config import settings
@@ -1019,12 +1020,14 @@ class AngelOneMarketDataProvider(MarketDataProvider):
                     )
                     df["timestamp"] = pd.to_datetime(df["timestamp"])
                     df = df.sort_values("timestamp").reset_index(drop=True)
-                    cum_v = df["volume"].cumsum()
+                    # Session-aware intraday VWAP: resets at each session open (09:15 IST)
+                    dates = df["timestamp"].dt.date
+                    cum_v = df.groupby(dates)["volume"].cumsum()
                     typ_p = (df["high"] + df["low"] + df["close"]) / 3.0
-                    if len(cum_v) > 0 and cum_v.iloc[-1] > 0:
-                        df["vwap"] = ((typ_p * df["volume"]).cumsum() / cum_v).round(2)
-                    else:
-                        df["vwap"] = typ_p.expanding().mean().round(2)
+                    cum_pv = (typ_p * df["volume"]).groupby(dates).cumsum()
+                    with np.errstate(divide='ignore', invalid='ignore'):
+                        df["vwap"] = (cum_pv / cum_v.replace(0, np.nan)).round(2)
+                    df["vwap"] = df["vwap"].fillna(typ_p.round(2))
                     result_df = df[["timestamp", "open", "high", "low", "close", "volume", "vwap"]]
 
                     from app.data.quality_validator import DataQualityEngine
@@ -1166,22 +1169,50 @@ class AngelOneMarketDataProvider(MarketDataProvider):
             logger.warning(f"Exchange candle fallback notice for {symbol} {timeframe}: {e}")
         return None
 
+    DEFAULT_WARMUP_SESSIONS: Dict[str, int] = {
+        "1m": 1,
+        "3m": 1,
+        "5m": 2,
+        "10m": 3,
+        "15m": 4,
+        "30m": 4,
+        "1h": 5,
+        "60m": 5,
+        "1d": 30,
+    }
+
     async def get_intraday_candles(
         self,
         symbol: str,
         timeframe: str = "15m",
+        warmup_sessions: Optional[int] = None,
     ) -> pd.DataFrame:
         """
-        Fetch today's intraday candles using historical API with current day range.
-        Returns genuine candles even when bar count is < 5 (e.g., 1h morning bars),
-        or an explicit empty degraded/unavailable DataFrame on provider failure.
+        Fetch intraday candles with genuine multi-session warmup history.
+        Preserves true exchange provenance, session boundaries, and chronological ordering.
+        Provides sufficient completed historical bars for indicators and MTF evaluation:
+        - 1H: ~30-35 bars (5 sessions warmup) satisfies MTF min_bars_1h (14 bars).
+        - 15M: ~100 bars (4 sessions warmup) satisfies MTF min_bars_15m (14 bars).
+        - 5M: ~150 bars (2 sessions warmup) satisfies MTF min_bars_5m (10 bars).
+        - 1M: ~375 bars (1 session warmup) satisfies MTF min_bars_1m (8 bars).
+        If warmup_sessions=0 is passed, restricts to today's 09:15 session only.
         Never substitutes synthetic/mock candles.
         """
-        from_date = datetime.now(timezone(timedelta(hours=5, minutes=30))).replace(
-            hour=9, minute=15, second=0, microsecond=0
-        )
-        to_date = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        from app.data.market_calendar import MarketCalendar, IST_ZONE
+        now_ist_dt = MarketCalendar.now_ist()
+        tf_norm = str(timeframe).lower().strip()
+        num_sessions = self.DEFAULT_WARMUP_SESSIONS.get(tf_norm, 4) if warmup_sessions is None else warmup_sessions
 
+        if num_sessions > 0:
+            past_sessions = MarketCalendar.get_previous_trading_sessions(num_sessions, now_ist_dt)
+            if past_sessions:
+                from_date = datetime.combine(past_sessions[0], dt_time(9, 15)).replace(tzinfo=IST_ZONE)
+            else:
+                from_date = now_ist_dt.replace(hour=9, minute=15, second=0, microsecond=0)
+        else:
+            from_date = now_ist_dt.replace(hour=9, minute=15, second=0, microsecond=0)
+
+        to_date = now_ist_dt
         return await self.get_historical_candles(symbol, timeframe, from_date, to_date)
 
     async def get_index_quote(self, index_symbol: str) -> Dict[str, Any]:

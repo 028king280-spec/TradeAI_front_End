@@ -25,6 +25,7 @@ from app.data.market_calendar import MarketCalendar
 class FeedStatus:
     VERIFIED_LIVE = "VERIFIED_LIVE"
     VERIFIED_EOD = "VERIFIED_EOD"
+    MARKET_CLOSED = "MARKET_CLOSED"
     DEGRADED = "DEGRADED"
     STALE = "STALE"
     STALE_TICK = "STALE_TICK"

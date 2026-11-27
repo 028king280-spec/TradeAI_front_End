@@ -66,12 +66,14 @@ class TechnicalAnalysisEngine:
     @staticmethod
     def calculate_vwap(df: pd.DataFrame) -> pd.Series:
         """Cumulative Volume Weighted Average Price."""
+        if df.empty or "volume" not in df.columns or df["volume"].sum() == 0:
+            return pd.Series(np.nan, index=df.index)
         typical_price = (df["high"] + df["low"] + df["close"]) / 3
         pv = typical_price * df["volume"]
         cum_pv = pv.cumsum()
         cum_vol = df["volume"].cumsum()
         vwap = cum_pv / cum_vol.replace(0, np.nan)
-        return vwap.fillna(df["close"])
+        return vwap
 
     @classmethod
     def analyze(cls, df_daily: pd.DataFrame, df_intraday: Optional[pd.DataFrame] = None) -> Dict[str, Any]:
@@ -92,11 +94,11 @@ class TechnicalAnalysisEngine:
 
         ema20_val = float(ema20_series.iloc[-1])
         ema50_val = float(ema50_series.iloc[-1])
-        ema200_val = float(ema200_series.iloc[-1]) if len(close) >= 50 else round(current_price * 0.95, 2)
+        ema200_val = float(ema200_series.iloc[-1]) if len(close) >= 200 else None
 
         # RSI
         rsi_series = cls.calculate_rsi(close, 14)
-        rsi_val = round(float(rsi_series.iloc[-1]), 1)
+        rsi_val = round(float(rsi_series.iloc[-1]), 1) if not rsi_series.empty and not pd.isna(rsi_series.iloc[-1]) else 50.0
 
         # MACD
         macd_dict = cls.calculate_macd(close)
@@ -106,15 +108,14 @@ class TechnicalAnalysisEngine:
 
         # ATR
         atr_series = cls.calculate_atr(df_daily, 14)
-        atr_val = round(float(atr_series.iloc[-1]), 2) if not atr_series.empty and not pd.isna(atr_series.iloc[-1]) else round(current_price * 0.015, 2)
+        atr_val = round(float(atr_series.iloc[-1]), 2) if not atr_series.empty and not pd.isna(atr_series.iloc[-1]) else None
 
         # VWAP (from intraday if available, else daily)
         if df_intraday is not None and not df_intraday.empty:
             vwap_series = cls.calculate_vwap(df_intraday)
-            vwap_val = round(float(vwap_series.iloc[-1]), 2)
         else:
             vwap_series = cls.calculate_vwap(df_daily)
-            vwap_val = round(float(vwap_series.iloc[-1]), 2)
+        vwap_val = round(float(vwap_series.iloc[-1]), 2) if not vwap_series.empty and not pd.isna(vwap_series.iloc[-1]) else None
 
         # Volume
         vol_series = df_daily["volume"]
@@ -176,16 +177,28 @@ class TechnicalAnalysisEngine:
         ema50_signal = "Bullish" if current_price >= ema50_val else "Bearish"
         ema50_interp = f"Price {'above' if current_price >= ema50_val else 'below'} 50 EMA (₹{ema50_val:.2f})"
 
-        ema200_signal = "Bullish" if current_price >= ema200_val else "Bearish"
-        ema200_interp = f"Long-term trend {'bullish' if current_price >= ema200_val else 'bearish'} vs 200 EMA (₹{ema200_val:.2f})"
+        if ema200_val is not None:
+            ema200_signal = "Bullish" if current_price >= ema200_val else "Bearish"
+            ema200_interp = f"Long-term trend {'bullish' if current_price >= ema200_val else 'bearish'} vs 200 EMA (₹{ema200_val:.2f})"
+        else:
+            ema200_signal = "Neutral"
+            ema200_interp = "Insufficient history for 200 EMA calculation"
 
         # VWAP
-        vwap_signal = "Bullish" if current_price >= vwap_val else "Bearish"
-        vwap_interp = f"Institutional intraday positioning {'positive above' if current_price >= vwap_val else 'negative below'} VWAP (₹{vwap_val:.2f})"
+        if vwap_val is not None:
+            vwap_signal = "Bullish" if current_price >= vwap_val else "Bearish"
+            vwap_interp = f"Institutional intraday positioning {'positive above' if current_price >= vwap_val else 'negative below'} VWAP (₹{vwap_val:.2f})"
+        else:
+            vwap_signal = "Neutral"
+            vwap_interp = "VWAP unavailable: zero volume or missing intraday transactions"
 
         # ATR
-        atr_signal = "Neutral"
-        atr_interp = f"14-day average volatility range ₹{atr_val:.2f} ({((atr_val/current_price)*100):.2f}% of price)"
+        if atr_val is not None:
+            atr_signal = "Neutral"
+            atr_interp = f"14-day average volatility range ₹{atr_val:.2f} ({((atr_val/current_price)*100):.2f}% of price)"
+        else:
+            atr_signal = "Neutral"
+            atr_interp = "ATR unavailable: insufficient historical price data"
 
         # Volume
         if vol_ratio >= 1.4:
@@ -240,24 +253,24 @@ class TechnicalAnalysisEngine:
             },
             "ema200": {
                 "name": "EMA 200",
-                "currentValue": round(ema200_val, 2),
+                "currentValue": round(ema200_val, 2) if ema200_val is not None else None,
                 "signal": ema200_signal,
                 "interpretation": ema200_interp,
-                "strength": 85,
+                "strength": 85 if ema200_val is not None else 50,
             },
             "vwap": {
                 "name": "VWAP",
-                "currentValue": round(vwap_val, 2),
+                "currentValue": round(vwap_val, 2) if vwap_val is not None else None,
                 "signal": vwap_signal,
                 "interpretation": vwap_interp,
-                "strength": 82,
+                "strength": 82 if vwap_val is not None else 50,
             },
             "atr": {
                 "name": "ATR (14)",
-                "currentValue": round(atr_val, 2),
+                "currentValue": round(atr_val, 2) if atr_val is not None else None,
                 "signal": atr_signal,
                 "interpretation": atr_interp,
-                "strength": 70,
+                "strength": 70 if atr_val is not None else 50,
             },
             "volume": {
                 "name": "Volume Ratio",

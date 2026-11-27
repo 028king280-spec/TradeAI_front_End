@@ -78,7 +78,7 @@ function AIInsightsContent() {
             <div className="flex items-center gap-2">
               <SignalBadge type={analysis.trend} size="sm" />
               <span className="text-xs tabular-nums text-[var(--text-muted)] dark:text-[var(--text-secondary)]">
-                {analysis.exchange} • Current: {formatINR(analysis.currentPrice)}
+                {analysis.exchange} • Current: {analysis.currentPrice != null ? formatINR(analysis.currentPrice) : 'Unavailable'}
               </span>
             </div>
 

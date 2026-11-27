@@ -293,4 +293,12 @@ def detect_candlestick_and_chart_patterns(
     except Exception as e:
         pass
 
+    # 8. Advanced Geometric Chart Patterns Integration (Double Top/Bottom, H&S, Triangles, Flags, Wedges)
+    try:
+        from app.quant.patterns import AdvancedPatternEngine
+        adv_patterns = AdvancedPatternEngine.detect_patterns(df, timeframe=timeframe)
+        patterns.extend(adv_patterns)
+    except Exception as e:
+        pass
+
     return patterns

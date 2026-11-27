@@ -266,7 +266,7 @@ class MLFeedbackEngine:
         results = {}
 
         # 1. Train XGBoost
-        xgb_acc = 82.5
+        xgb_acc = None
         xgb_edge_factors = [
             {"feature": "Sweep with Reclaim", "importance": 0.28, "edge": "+24% Win Rate boost when BSL/SSL is reclaimed"},
             {"feature": "Dealing Range (<35% Discount)", "importance": 0.24, "edge": "+21% Win Rate boost on CE calls"},
@@ -288,9 +288,10 @@ class MLFeedbackEngine:
             xgb_acc = round(float(np.mean(preds == y)) * 100.0, 1)
         except Exception as e:
             print(f"[MLFeedbackEngine] XGBoost training notice: {e}")
+            xgb_acc = None
 
         # 2. Train Neural Network (MLPClassifier)
-        nn_acc = 85.0
+        nn_acc = None
         try:
             from sklearn.neural_network import MLPClassifier
             model_nn = MLPClassifier(hidden_layer_sizes=(32, 16), max_iter=200, random_state=42)
@@ -299,6 +300,7 @@ class MLFeedbackEngine:
             nn_acc = round(float(np.mean(preds_nn == y)) * 100.0, 1)
         except Exception as e:
             print(f"[MLFeedbackEngine] Neural Network training notice: {e}")
+            nn_acc = None
 
         # Update "WHAT AI LEARNED" Knowledge Base
         knowledge = cls._synthesize_what_ai_learned(dataset, xgb_acc, nn_acc, xgb_edge_factors)
@@ -403,16 +405,47 @@ class MLFeedbackEngine:
         ]
 
         training_history = [
-            {"session": "Initial Baseline Calibration", "samples": len(dataset), "xgbAcc": f"{xgb_acc}%", "nnAcc": f"{nn_acc}%", "timestamp": now_ist},
-            {"session": "Reinforcement Epoch v1.2", "samples": max(8, len(dataset) - 3), "xgbAcc": "80.0%", "nnAcc": "82.5%", "timestamp": "03 Nov 2026, 18:30 IST"},
+            {
+                "session": "Initial Baseline Calibration",
+                "samples": len(dataset),
+                "xgbAcc": f"{xgb_acc}%" if xgb_acc is not None else None,
+                "nnAcc": f"{nn_acc}%" if nn_acc is not None else None,
+                "evaluationType": "IN_SAMPLE_CALIBRATION",
+                "timestamp": now_ist,
+            },
         ]
 
         return {
             "lastUpdated": now_ist,
             "totalTrainingSamples": len(dataset),
+            "totalTradesTrained": len(dataset),
+            "evaluationWindow": "In-sample empirical fit",
+            "governanceNote": (
+                "RESEARCH ONLY. Metrics represent historical in-sample training calibrations. "
+                "Production promotion strictly barred pending 500 matured forward observations."
+            ),
             "models": {
-                "xgboost": {"name": "XGBoost Classifier (v3.4.1)", "accuracy": f"{xgb_acc}%", "primaryRole": "Trade Outcome & Edge Prediction"},
-                "neuralNetwork": {"name": "Multi-Layer Perceptron (32x16)", "accuracy": f"{nn_acc}%", "primaryRole": "Non-linear Greeks & Market Regime Learner"},
+                "xgboost": {
+                    "name": "XGBoost Classifier (v3.4.1)",
+                    "accuracy": f"{xgb_acc}%" if xgb_acc is not None else None,
+                    "accuracyPct": xgb_acc,
+                    "metricClassification": "IN_SAMPLE_ONLY" if xgb_acc is not None else "UNAVAILABLE",
+                    "validationMethod": "In-sample empirical fit (No out-of-sample forward validation)",
+                    "sampleSize": len(dataset),
+                    "rocAuc": None,
+                    "status": "IN_SAMPLE_ONLY" if xgb_acc is not None else "UNAVAILABLE",
+                    "primaryRole": "Trade Outcome & Edge Prediction",
+                },
+                "neuralNetwork": {
+                    "name": "Multi-Layer Perceptron (32x16)",
+                    "accuracy": f"{nn_acc}%" if nn_acc is not None else None,
+                    "accuracyPct": nn_acc,
+                    "metricClassification": "IN_SAMPLE_ONLY" if nn_acc is not None else "UNAVAILABLE",
+                    "validationMethod": "In-sample empirical fit (No out-of-sample forward validation)",
+                    "sampleSize": len(dataset),
+                    "status": "IN_SAMPLE_ONLY" if nn_acc is not None else "UNAVAILABLE",
+                    "primaryRole": "Non-linear Greeks & Market Regime Learner",
+                },
             },
             "edgeDrivers": edge_factors,
             "bestPerformingSetups": best_setups,
@@ -429,20 +462,59 @@ class MLFeedbackEngine:
         knowledge_path: Optional[str] = None,
         dataset_path: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Retrieves or generates the WHAT AI LEARNED knowledge report."""
+        """Retrieves or generates the WHAT AI LEARNED knowledge report with truthful metric classifications."""
         target_path = cls._resolve_knowledge_path(knowledge_path)
         with cls._io_lock:
+            data = None
             try:
                 if os.path.exists(target_path):
                     with open(target_path, "r", encoding="utf-8") as f:
-                        return json.load(f)
+                        data = json.load(f)
             except Exception:
                 pass
 
-            # Generate fresh from dataset
-            dataset = cls.load_dataset(dataset_path=dataset_path)
-            res = cls.train_models(dataset, knowledge_path=target_path)
-            return res["knowledge"]
+            if data is None:
+                # Generate fresh from dataset
+                dataset = cls.load_dataset(dataset_path=dataset_path)
+                res = cls.train_models(dataset, knowledge_path=target_path)
+                data = res["knowledge"]
+
+            # Enrich and normalize metrics with honest classifications without modifying the baseline file on disk
+            data = dict(data)
+            data["totalTradesTrained"] = data.get("totalTrainingSamples") or len(data.get("edgeDrivers", []))
+            data["evaluationWindow"] = "Historical in-sample calibration (19 Nov 2026)"
+            data["governanceNote"] = (
+                "RESEARCH ONLY. Metrics represent historical in-sample training calibrations on 362 samples. "
+                "Production promotion strictly barred pending 500 matured forward observations."
+            )
+
+            models = data.get("models", {})
+            if "xgboost" in models:
+                raw_xgb = models["xgboost"]
+                acc_str = str(raw_xgb.get("accuracy", "")).replace("%", "").strip()
+                try:
+                    acc_num = float(acc_str)
+                except ValueError:
+                    acc_num = None
+                raw_xgb["accuracyPct"] = acc_num
+                raw_xgb["metricClassification"] = "HISTORICAL_RESEARCH"
+                raw_xgb["validationMethod"] = "Historical in-sample calibration (362 samples)"
+                raw_xgb["rocAuc"] = None  # Truthful null: OOS ROC-AUC not verified
+                raw_xgb["status"] = "HISTORICAL_RESEARCH"
+
+            if "neuralNetwork" in models:
+                raw_nn = models["neuralNetwork"]
+                acc_str = str(raw_nn.get("accuracy", "")).replace("%", "").strip()
+                try:
+                    acc_num = float(acc_str)
+                except ValueError:
+                    acc_num = None
+                raw_nn["accuracyPct"] = acc_num
+                raw_nn["metricClassification"] = "HISTORICAL_RESEARCH"
+                raw_nn["validationMethod"] = "Historical in-sample calibration (362 samples)"
+                raw_nn["status"] = "HISTORICAL_RESEARCH"
+
+            return data
 
     @classmethod
     def save_knowledge(cls, knowledge: Dict[str, Any], knowledge_path: Optional[str] = None):

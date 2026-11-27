@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     DHAN_BASE_URL: str = "https://api.dhan.co/v2"
 
     # Security & API Authorization (Workstream B2 & D)
-    OPERATOR_SECRET_KEY: str = "aivolve-internal-operator"
+    OPERATOR_SECRET_KEY: str = ""
     ML_GOVERNANCE_SECRET_KEY: str = ""
 
     # Angel One SmartAPI Credentials
@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     QUALIFICATION_SCORE_THRESHOLD: int = 80
     PUT_QUALIFICATION_SCORE_THRESHOLD: int = 75
     WATCH_SCORE_THRESHOLD: int = 60
+
+    # Automated Paper Trading Admission (Operator-Controlled, default OFF)
+    AUTO_PAPER_TRADING_ENABLED: bool = False
 
     LOG_LEVEL: str = "INFO"
 

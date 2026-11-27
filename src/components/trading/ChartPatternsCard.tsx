@@ -65,6 +65,19 @@ export const ChartPatternsCard: React.FC<ChartPatternsCardProps> = ({ patterns }
                   <span className="text-[var(--text-primary)]">{p.patternName}</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[10px]">
+                  {p.breakoutStatus && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded font-semibold text-[9px] uppercase ${
+                        p.breakoutStatus === 'CONFIRMED'
+                          ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                          : p.breakoutStatus === 'FORMING'
+                          ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                          : 'bg-rose-500/20 text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {p.breakoutStatus}
+                    </span>
+                  )}
                   <span className="px-1.5 py-0.2 rounded bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]">
                     {p.timeframe}
                   </span>
@@ -85,6 +98,16 @@ export const ChartPatternsCard: React.FC<ChartPatternsCardProps> = ({ patterns }
               <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
                 {p.description}
               </p>
+
+              {p.relevantPriceLevels && Object.keys(p.relevantPriceLevels).length > 0 && (
+                <div className="flex flex-wrap gap-2 text-[10px] tabular-nums pt-1">
+                  {Object.entries(p.relevantPriceLevels).map(([key, val]) => (
+                    <span key={key} className="px-1.5 py-0.5 rounded bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]">
+                      <span className="text-[var(--text-muted)] capitalize">{key.replace(/([A-Z])/g, ' $1')}:</span> ₹{typeof val === 'number' ? val.toLocaleString('en-IN') : val}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               <div className="space-y-1 text-[10px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-subtle)]">
                 <div>

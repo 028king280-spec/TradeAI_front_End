@@ -127,7 +127,7 @@ export interface StockAnalysisScore {
 
 export interface QualificationPillar {
   pillar: string;
-  status: 'Confirmed' | 'Positive' | 'Neutral' | 'Caution' | 'Negative';
+  status: 'Confirmed' | 'Positive' | 'Neutral' | 'Caution' | 'Negative' | 'Insufficient Data';
   explanation: string;
 }
 
@@ -165,28 +165,30 @@ export interface StockAnalysis {
   exchange: Exchange;
   category: CapCategory;
   sector: string;
-  currentPrice: number;
-  change: number;
-  changePercent: number;
-  dayHigh: number;
-  dayLow: number;
+  currentPrice: number | null;
+  change: number | null;
+  changePercent: number | null;
+  dayHigh: number | null;
+  dayLow: number | null;
+  previousClose?: number | null;
   volume: string;
   analysisTimestamp: string;
-  trend: MarketTrend;
-  analysisScore: StockAnalysisScore;
-  confidence: number; // 0-100
+  trend: MarketTrend | string;
+  analysisScore: StockAnalysisScore | null;
+  confidence: number | null; // 0-100
+  dataStatus?: string;
   expectedHigh: {
-    min: number;
-    max: number;
-  };
+    min: number | null;
+    max: number | null;
+  } | null;
   expectedLow: {
-    min: number;
-    max: number;
-  };
+    min: number | null;
+    max: number | null;
+  } | null;
   probabilities: {
-    upside: number;
-    downside: number;
-  };
+    upside: number | null;
+    downside: number | null;
+  } | null;
   currentBias: MarketTrend;
   priceRange: StockPriceRange;
   bullishScenario: ScenarioDetail;

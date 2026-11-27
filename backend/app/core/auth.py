@@ -31,9 +31,10 @@ async def verify_operator_authorization(
     elif x_aivolve_auth_token:
         token = x_aivolve_auth_token.strip()
 
-    expected_key = getattr(settings, "OPERATOR_SECRET_KEY", "") or "aivolve-internal-operator"
+    expected_key = getattr(settings, "OPERATOR_SECRET_KEY", "")
 
-    if not token or token != expected_key:
+    # Security Fix: Fail closed. Explicit server authorization required; never fallback to predictable defaults.
+    if not expected_key or not token or token != expected_key:
         logger.warning(
             "[SecurityAudit] Unauthorized attempt to access state-changing paper trading endpoint. "
             f"Provided token: {'Present (Mismatch)' if token else 'None'}"

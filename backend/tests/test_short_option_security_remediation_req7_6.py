@@ -229,8 +229,10 @@ def test_http_api_route_open_rejects_non_buy(mock_app):
     Verifies that HTTP POST /api/paper-trading/open raises 401 without auth,
     and raises 422 NAKED_OPTIONS_WRITING_PROHIBITED for non-BUY when authorized.
     """
+    from app.core.config import settings
     client = TestClient(mock_app)
-    auth_headers = {"X-AIVOLVE-AUTH-TOKEN": "aivolve-internal-operator"}
+    token = getattr(settings, "OPERATOR_SECRET_KEY", "") or "aivolve-test-operator-isolated-token"
+    auth_headers = {"X-AIVOLVE-AUTH-TOKEN": token}
 
     # Test 0: Unauthorized request fails closed with 401
     resp_unauth = client.post("/api/paper-trading/open", json={"positionType": "BUY"})

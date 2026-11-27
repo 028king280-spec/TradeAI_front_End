@@ -255,7 +255,7 @@ async def test_7_knowledge_documents_and_chunks_remain_in_temporary_database():
 
 
 @pytest.mark.asyncio
-async def test_8_ml_training_job_records_remain_in_temporary_database():
+async def test_8_ml_training_job_records_remain_in_temporary_database(monkeypatch):
     """Safety 8: Verify ML training job records persist only in temporary database."""
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -266,7 +266,18 @@ async def test_8_ml_training_job_records_remain_in_temporary_database():
             "lookbackDays": 30,
             "features": ["return_1d", "rsi_14"]
         }
-        res = await client.post("/api/ml/train", json=req_body)
+        # Missing or invalid authentication must be rejected
+        res_unauth = await client.post("/api/ml/train", json=req_body)
+        assert res_unauth.status_code == 403
+
+        # Valid test credentials in isolated test fixture
+        test_gov_token = "aivolve-test-ml-gov-token"
+        monkeypatch.setattr(settings, "ML_GOVERNANCE_SECRET_KEY", test_gov_token)
+        res = await client.post(
+            "/api/ml/train",
+            json=req_body,
+            headers={"X-ML-GOVERNANCE-TOKEN": test_gov_token},
+        )
         assert res.status_code == 200
         job_id = res.json()["data"]["jobId"]
 

@@ -1,15 +1,29 @@
 {
-  "lastUpdated": "19 Nov 2026, 02:26 PM IST",
-  "totalTrainingSamples": 362,
+  "lastUpdated": "26 Nov 2026, 10:55 PM IST",
+  "totalTrainingSamples": 363,
+  "totalTradesTrained": 363,
+  "evaluationWindow": "In-sample empirical fit",
+  "governanceNote": "RESEARCH ONLY. Metrics represent historical in-sample training calibrations. Production promotion strictly barred pending 500 matured forward observations.",
   "models": {
     "xgboost": {
       "name": "XGBoost Classifier (v3.4.1)",
-      "accuracy": "87.3%",
+      "accuracy": "87.1%",
+      "accuracyPct": 87.1,
+      "metricClassification": "IN_SAMPLE_ONLY",
+      "validationMethod": "In-sample empirical fit (No out-of-sample forward validation)",
+      "sampleSize": 363,
+      "rocAuc": null,
+      "status": "IN_SAMPLE_ONLY",
       "primaryRole": "Trade Outcome & Edge Prediction"
     },
     "neuralNetwork": {
       "name": "Multi-Layer Perceptron (32x16)",
-      "accuracy": "86.7%",
+      "accuracy": "86.5%",
+      "accuracyPct": 86.5,
+      "metricClassification": "IN_SAMPLE_ONLY",
+      "validationMethod": "In-sample empirical fit (No out-of-sample forward validation)",
+      "sampleSize": 363,
+      "status": "IN_SAMPLE_ONLY",
       "primaryRole": "Non-linear Greeks & Market Regime Learner"
     }
   },
@@ -141,17 +155,11 @@
   "trainingHistory": [
     {
       "session": "Initial Baseline Calibration",
-      "samples": 362,
-      "xgbAcc": "87.3%",
-      "nnAcc": "86.7%",
-      "timestamp": "19 Nov 2026, 02:26 PM IST"
-    },
-    {
-      "session": "Reinforcement Epoch v1.2",
-      "samples": 359,
-      "xgbAcc": "80.0%",
-      "nnAcc": "82.5%",
-      "timestamp": "03 Nov 2026, 18:30 IST"
+      "samples": 363,
+      "xgbAcc": "87.1%",
+      "nnAcc": "86.5%",
+      "evaluationType": "IN_SAMPLE_CALIBRATION",
+      "timestamp": "26 Nov 2026, 10:55 PM IST"
     }
   ]
 }

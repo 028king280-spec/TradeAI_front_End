@@ -17,7 +17,8 @@ function StockSearchContent() {
   const [query, setQuery] = useState(initialQuery);
   const [exchangeFilter, setExchangeFilter] = useState<'ALL' | 'NSE' | 'BSE'>('ALL');
   const [capFilter, setCapFilter] = useState<'ALL' | 'Large Cap' | 'Mid Cap' | 'Small Cap'>('ALL');
-  const [results, setResults] = useState(ALL_SEARCH_STOCKS);
+  const [results, setResults] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [recentSearches, setRecentSearches] = useState<string[]>([
     'RELIANCE',
     'TCS',
@@ -26,14 +27,22 @@ function StockSearchContent() {
   ]);
 
   useEffect(() => {
+    let isCancelled = false;
     async function filterData() {
+      setIsLoading(true);
       const data = await marketDataService.searchStocks(query, {
         exchange: exchangeFilter,
         cap: capFilter,
       });
-      setResults(data);
+      if (!isCancelled) {
+        setResults(data || []);
+        setIsLoading(false);
+      }
     }
     filterData();
+    return () => {
+      isCancelled = true;
+    };
   }, [query, exchangeFilter, capFilter]);
 
   const handleSelectRecent = (sym: string) => {
@@ -208,22 +217,26 @@ function StockSearchContent() {
                           Current Price
                         </span>
                         <span className="text-base tabular-nums font-semibold text-[var(--text-primary)] dark:text-[var(--text-primary)]">
-                          {formatINR(stock.currentPrice)}
+                          {stock.currentPrice != null && stock.currentPrice > 0 ? formatINR(stock.currentPrice) : '—'}
                         </span>
                       </div>
                       <div
                         className={`text-xs tabular-nums font-semibold ${
-                          isPos ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          (stock.changePercent ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
-                        {formatPercent(stock.changePercent)}
+                        {stock.changePercent != null ? formatPercent(stock.changePercent) : '—'}
                       </div>
                     </div>
                   </div>
 
                   {/* Footer: Setup Score & Action */}
                   <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] dark:border-[var(--border-subtle)] flex items-center justify-between">
-                    <ConfidenceScore score={stock.analysisScore} label="AI Score" size="sm" />
+                    {stock.analysisScore != null ? (
+                      <ConfidenceScore score={stock.analysisScore} label="AI Score" size="sm" />
+                    ) : (
+                      <span className="text-[11px] text-[var(--text-muted)] dark:text-[var(--text-secondary)] tabular-nums">Score: N/A</span>
+                    )}
                     <Link
                       href={`/stocks/${stock.symbol}`}
                       className="inline-flex items-center gap-1 text-xs tabular-nums font-semibold text-[var(--accent-blue)] dark:text-[var(--accent-blue)] group-hover:text-[var(--accent-blue)] dark:group-hover:text-[var(--accent-blue)] px-3 py-1.5 rounded-lg bg-[var(--accent-blue-bg)] dark:bg-[var(--accent-blue)]/10 hover:bg-[var(--accent-blue-bg)] dark:hover:bg-[var(--accent-blue)]/20 border border-[var(--accent-blue)] dark:border-[var(--accent-blue)]/20 transition-all"

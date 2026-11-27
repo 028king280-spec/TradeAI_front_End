@@ -36,7 +36,8 @@ class MarketDataProvider(ABC):
     async def get_intraday_candles(
         self,
         symbol: str,
-        timeframe: str = "15m"
+        timeframe: str = "15m",
+        warmup_sessions: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Fetch today's intraday OHLCV candles as pandas DataFrame.

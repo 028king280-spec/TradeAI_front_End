@@ -15,6 +15,10 @@ from app.quant.expected_range import ExpectedRangeEngine
 from app.quant.probability import ProbabilityEngine
 from app.quant.scoring import ScoringEngine
 from app.quant.qualification import QualificationEngine
+from app.quant.fibonacci import FibonacciEngine
+from app.quant.patterns import AdvancedPatternEngine
+from app.quant.supply_demand import SupplyDemandEngine
+from app.quant.technical_confluence import TechnicalConfluenceEngine
 
 __all__ = [
     "TechnicalIndicators",
@@ -29,4 +33,8 @@ __all__ = [
     "ProbabilityEngine",
     "ScoringEngine",
     "QualificationEngine",
+    "FibonacciEngine",
+    "AdvancedPatternEngine",
+    "SupplyDemandEngine",
+    "TechnicalConfluenceEngine",
 ]

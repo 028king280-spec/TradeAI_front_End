@@ -2,6 +2,7 @@ import pytest
 import io
 from httpx import AsyncClient, ASGITransport
 from app.main import app
+from app.core.config import settings
 
 
 @pytest.mark.asyncio
@@ -48,7 +49,7 @@ async def test_knowledge_upload_and_search():
 
 
 @pytest.mark.asyncio
-async def test_ml_train_and_models_list():
+async def test_ml_train_and_models_list(monkeypatch):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # Trigger training job
@@ -59,7 +60,18 @@ async def test_ml_train_and_models_list():
             "lookbackDays": 60,
             "features": ["return_1d", "rsi_14", "ema20_ratio", "vwap_ratio"]
         }
-        res_train = await client.post("/api/ml/train", json=req_body)
+        # Missing or invalid authentication must be rejected
+        res_unauth = await client.post("/api/ml/train", json=req_body)
+        assert res_unauth.status_code == 403
+
+        # Valid test credentials in isolated test fixture
+        test_gov_token = "aivolve-test-ml-gov-token"
+        monkeypatch.setattr(settings, "ML_GOVERNANCE_SECRET_KEY", test_gov_token)
+        res_train = await client.post(
+            "/api/ml/train",
+            json=req_body,
+            headers={"X-ML-GOVERNANCE-TOKEN": test_gov_token},
+        )
         assert res_train.status_code == 200
         data = res_train.json()
         assert data["success"] is True

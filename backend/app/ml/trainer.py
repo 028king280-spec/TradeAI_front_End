@@ -75,12 +75,15 @@ class MLTrainingPipeline:
                 for sym in symbols:
                     df_sym = await provider.get_historical_candles(sym, "1d", start_dt, end_dt)
                     if not df_sym.empty and len(df_sym) >= 30:
+                        df_sym = df_sym.copy()
+                        df_sym["symbol"] = sym
                         dfs.append(df_sym)
 
                 if not dfs:
                     raise RuntimeError("Insufficient historical candle data retrieved for training")
 
-                combined_df = pd.concat(dfs).sort_values("timestamp").reset_index(drop=True)
+                # Multi-symbol isolation: preserve symbol identity and process within instrument group
+                combined_df = pd.concat(dfs, ignore_index=True)
 
                 job.progress = 50
                 await session.commit()

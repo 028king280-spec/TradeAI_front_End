@@ -266,7 +266,7 @@ def test_06_valid_authorized_configuration(isolated_cb):
 # =============================================================================
 # 7. Tick-Triggered Immediate Drawdown Breach
 # =============================================================================
-def test_07_tick_triggered_immediate_drawdown_breach(isolated_cb, isolated_paper_engine):
+def test_07_tick_triggered_immediate_drawdown_breach(isolated_cb, isolated_paper_engine, simulated_market_clock):
     """Verify market tick update immediately trips the circuit breaker without requiring an entry attempt."""
     # Configure ₹5,000 budget
     isolated_cb.configure_budget(
@@ -314,7 +314,7 @@ def test_07_tick_triggered_immediate_drawdown_breach(isolated_cb, isolated_paper
 # =============================================================================
 # 8. Concurrent Tick and Entry Requests
 # =============================================================================
-def test_08_concurrent_tick_and_entry_requests(isolated_cb, isolated_paper_engine):
+def test_08_concurrent_tick_and_entry_requests(isolated_cb, isolated_paper_engine, simulated_market_clock):
     """Verify thread-safe evaluation: concurrent tick pushing breach latches safely while concurrent entries fail closed."""
     isolated_cb.configure_budget(
         budget_inr=5000.0,

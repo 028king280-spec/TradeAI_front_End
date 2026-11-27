@@ -69,24 +69,63 @@ class GroundedAIExplainer:
             "mlModelVersion": ml_model_version or "Quant-Rule-Engine-v1.2",
         }
 
-        # 2. If external AI API Key is provided, call LLM (Arcee AI or Gemini)
-        if settings.AI_PROVIDER == "arcee" and settings.ARCEE_API_KEY:
-            try:
-                explanation_json = await cls._call_arcee(evidence_package)
-                if explanation_json:
-                    return explanation_json
-            except Exception as e:
-                logger.error(f"Arcee AI LLM call failed, falling back to grounded rule synthesizer: {e}")
-        elif settings.AI_API_KEY and settings.AI_PROVIDER == "gemini":
-            try:
-                explanation_json = await cls._call_gemini(evidence_package)
-                if explanation_json:
-                    return explanation_json
-            except Exception as e:
-                logger.error(f"External LLM call failed, falling back to grounded rule synthesizer: {e}")
+        # 2. If external AI API Key is provided and data is sufficient, call LLM
+        price = evidence_package.get("currentPrice")
+        tech = evidence_package.get("technicalIndicators") or {}
+        rsi_val = tech.get("rsi", {}).get("currentValue")
+        vwap_val = tech.get("vwap", {}).get("currentValue")
+        is_insufficient = (
+            price is None or price <= 0
+            or rsi_val is None or vwap_val is None
+            or trend in ["DATA_OFFLINE", "INSUFFICIENT_DATA"]
+        )
+
+        if not is_insufficient:
+            if settings.AI_PROVIDER == "arcee" and settings.ARCEE_API_KEY:
+                try:
+                    explanation_json = await cls._call_arcee(evidence_package)
+                    if explanation_json and cls.validate_explanation_schema(explanation_json, evidence_package):
+                        return explanation_json
+                except Exception as e:
+                    logger.error(f"Arcee AI LLM call failed, falling back to grounded rule synthesizer: {e}")
+            elif settings.AI_API_KEY and settings.AI_PROVIDER == "gemini":
+                try:
+                    explanation_json = await cls._call_gemini(evidence_package)
+                    if explanation_json and cls.validate_explanation_schema(explanation_json, evidence_package):
+                        return explanation_json
+                except Exception as e:
+                    logger.error(f"External LLM call failed, falling back to grounded rule synthesizer: {e}")
 
         # 3. Grounded Deterministic Synthesizer
         return cls._generate_grounded_fallback(evidence_package, scenarios)
+
+    @classmethod
+    def validate_explanation_schema(cls, data: Any, evidence: Optional[Dict[str, Any]] = None) -> bool:
+        """
+        Validates explanation schema structure and ensures no ungrounded claims
+        when evidence is insufficient.
+        """
+        if not isinstance(data, dict):
+            return False
+        required_fields = ["symbol", "headlineQuestion", "explanation", "qualificationPillars", "aiConfidence"]
+        if not all(f in data for f in required_fields):
+            return False
+        if not isinstance(data.get("qualificationPillars"), list):
+            return False
+
+        # If evidence was provided, check for ungrounded claims
+        if evidence:
+            price = evidence.get("currentPrice")
+            tech = evidence.get("technicalIndicators") or {}
+            rsi = tech.get("rsi", {}).get("currentValue")
+            vwap = tech.get("vwap", {}).get("currentValue")
+            is_unsupported = price is None or price <= 0 or rsi is None or vwap is None
+            if is_unsupported:
+                for p in data.get("qualificationPillars", []):
+                    if p.get("pillar") in ["Trend Confluence", "Momentum Health"]:
+                        if p.get("status") in ["Confirmed", "Positive"]:
+                            return False
+        return True
 
     @classmethod
     def _generate_grounded_fallback(
@@ -95,69 +134,153 @@ class GroundedAIExplainer:
         scenarios: Dict[str, Any]
     ) -> Dict[str, Any]:
         symbol = evidence["symbol"]
-        company = evidence["companyName"]
-        price = evidence["currentPrice"]
-        trend = evidence["trend"]
-        score = evidence["quantitativeScore"]
-        probs = evidence["probabilities"]
-        exp_range = evidence["expectedRange"]["expectedHigh"]
-        tech = evidence["technicalIndicators"]
-        mkt = evidence["marketContext"]
-        sec = evidence["sectorAnalysis"]
+        company = evidence.get("companyName", symbol)
+        price = evidence.get("currentPrice")
+        trend = evidence.get("trend", "Neutral")
+        score = evidence.get("quantitativeScore")
+        probs = evidence.get("probabilities") or {}
+        exp_range = evidence.get("expectedRange", {}).get("expectedHigh") or {}
+        tech = evidence.get("technicalIndicators") or {}
+        mkt = evidence.get("marketContext") or {}
+        sec = evidence.get("sectorAnalysis") or {}
 
-        rsi_val = tech.get("rsi", {}).get("currentValue", 50)
-        vwap_val = tech.get("vwap", {}).get("currentValue", price)
+        raw_rsi = tech.get("rsi", {}).get("currentValue")
+        raw_vwap = tech.get("vwap", {}).get("currentValue")
+
+        rsi_val = float(raw_rsi) if raw_rsi is not None else None
+        vwap_val = float(raw_vwap) if raw_vwap is not None else None
+
         mkt_bias = mkt.get("bias") or mkt.get("marketBias", "NEUTRAL")
-        exp_range = evidence.get("expectedRange", {}).get("expectedHigh") or evidence.get("expectedRange", {}).get("expected_high", {"min": round(price * 1.01, 2), "max": round(price * 1.02, 2)})
-
         sec_name = sec.get("sectorName", "Diversified")
         sec_trend = sec.get("sectorTrend", "Neutral")
         stock_vs_sec = sec.get("stockVsSector", "aligned with sector")
         mkt_status = mkt.get("status", "Neutral")
         breadth_desc = f"{mkt.get('breadthRatio', 1.2)}:1 A/D" if mkt.get("breadthRatio") else "healthy"
 
-        # Headline
-        if trend == "Bullish":
-            headline = f"Why is {symbol} showing strong bullish momentum above ₹{vwap_val}?"
+        is_data_unavailable = (
+            price is None or price <= 0
+            or trend in ["DATA_OFFLINE", "INSUFFICIENT_DATA"]
+            or rsi_val is None
+            or vwap_val is None
+        )
+
+        # 1. Headline & Core Explanation
+        if is_data_unavailable:
+            headline = f"Market data for {symbol} is currently insufficient for verified quantitative analysis."
             core_explanation = (
-                f"{company} ({symbol}) is demonstrating clear bullish structure with a quantitative score of {score}/100. "
-                f"Trading above its dynamic VWAP of ₹{vwap_val} with an RSI of {rsi_val}, the setup maintains an estimated "
-                f"{probs['upside']}% upside probability targeting the ₹{exp_range['min']} – ₹{exp_range['max']} resistance band. "
-                f"Sector alignment in {sec_name} ({stock_vs_sec}) and {str(mkt_bias).lower()} broader market context "
-                f"provide directional confluence."
+                f"Verified market data for {company} ({symbol}) is currently incomplete or offline. "
+                "Essential quantitative metrics (such as reliable candle history, volume-weighted pricing, or momentum oscillators) "
+                "cannot be computed. Price targets, scenario probabilities, and directional biases are withheld rather than estimated "
+                "to prevent ungrounded claims."
+            )
+        elif trend == "Bullish":
+            vwap_phrase = f"above dynamic VWAP of ₹{vwap_val:.2f}" if vwap_val is not None else "with bullish momentum"
+            rsi_phrase = f"RSI of {rsi_val:.1f}" if rsi_val is not None else ""
+            prob_phrase = f"{probs.get('upside')}% upside probability" if probs.get("upside") is not None else "favorable probability"
+            target_phrase = (
+                f"targeting the ₹{exp_range.get('min'):.2f} – ₹{exp_range.get('max'):.2f} resistance band"
+                if exp_range.get("min") is not None and exp_range.get("max") is not None
+                else "targeting overhead resistance"
+            )
+            score_phrase = f"{score}/100" if score is not None else "N/A"
+            headline = f"Why is {symbol} showing strong bullish momentum{' above ₹' + str(round(vwap_val, 2)) if vwap_val else ''}?"
+            core_explanation = (
+                f"{company} ({symbol}) demonstrates verified bullish structure with an institutional score of {score_phrase}. "
+                f"Trading {vwap_phrase} with {rsi_phrase}, the model projects {prob_phrase} {target_phrase}. "
+                f"Sector alignment in {sec_name} ({stock_vs_sec}) and {str(mkt_bias).lower()} broader market context support the move."
+            )
+        elif trend == "Bearish":
+            score_phrase = f"{score}/100" if score is not None else "N/A"
+            price_str = f"near ₹{price:.2f}" if price is not None else "at current levels"
+            headline = f"What downside risks is {symbol} facing {price_str}?"
+            core_explanation = (
+                f"{company} ({symbol}) exhibits bearish breakdown structure with a quantitative score of {score_phrase}. "
+                "Trading below key moving averages with selling volume expansion, the setup indicates elevated risk. "
+                "Patience is advised until a clear reclaim of overhead structural levels is established."
             )
         else:
-            headline = f"What key support levels is {symbol} testing near ₹{price}?"
+            score_phrase = f"{score}/100" if score is not None else "N/A"
+            price_str = f"near ₹{price:.2f}" if price is not None else "at current levels"
+            headline = f"What key structural levels is {symbol} testing {price_str}?"
             core_explanation = (
-                f"{company} ({symbol}) exhibits cautious consolidation with an analysis score of {score}/100. "
-                f"With price trading near dynamic equilibrium (VWAP ₹{vwap_val}, RSI {rsi_val}), the setup indicates "
-                f"{probs['downside']}% downside risk against {probs['upside']}% upside recovery probability. "
-                f"Patience is advised until a clear reclaim of overhead moving averages is established."
+                f"{company} ({symbol}) exhibits range-bound consolidation with an analysis score of {score_phrase}. "
+                "The asset trades near dynamic equilibrium awaiting directional volume expansion before confirming an institutional breakout or breakdown."
             )
 
-        # Qualification Pillars
-        pillars = [
-            {
+        # 2. Qualification Pillars
+        pillars = []
+
+        # Pillar 1: Trend Confluence
+        if vwap_val is None or price is None or price <= 0:
+            pillars.append({
                 "pillar": "Trend Confluence",
-                "status": "Confirmed" if trend == "Bullish" else "Neutral",
-                "explanation": f"Price is {'above' if price >= vwap_val else 'near'} key volume-weighted benchmark (₹{vwap_val}).",
-            },
-            {
+                "status": "Insufficient Data",
+                "explanation": "VWAP and price action history are unavailable for trend confluence.",
+            })
+        elif trend == "Bullish":
+            pillars.append({
+                "pillar": "Trend Confluence",
+                "status": "Confirmed",
+                "explanation": f"Price (₹{price:.2f}) is above key volume-weighted benchmark (₹{vwap_val:.2f}).",
+            })
+        elif trend == "Bearish":
+            pillars.append({
+                "pillar": "Trend Confluence",
+                "status": "Defensive",
+                "explanation": f"Price (₹{price:.2f}) is below key volume-weighted benchmark (₹{vwap_val:.2f}).",
+            })
+        else:
+            pillars.append({
+                "pillar": "Trend Confluence",
+                "status": "Neutral",
+                "explanation": f"Price (₹{price:.2f}) is consolidating near dynamic VWAP (₹{vwap_val:.2f}).",
+            })
+
+        # Pillar 2: Momentum Health
+        if rsi_val is None:
+            pillars.append({
                 "pillar": "Momentum Health",
-                "status": "Positive" if float(str(rsi_val).split('/')[0]) >= 55 else "Neutral",
-                "explanation": f"RSI (14) at {rsi_val} reflects {'favorable buyer participation' if float(str(rsi_val).split('/')[0]) >= 55 else 'equilibrium'}.",
-            },
-            {
-                "pillar": "Sector Confluence",
-                "status": "Confirmed" if sec.get("relative_strength") in ["Strong", "Moderate"] else "Neutral",
-                "explanation": f"{sec_name} sector is {str(sec_trend).lower()}; stock {str(stock_vs_sec).lower()}.",
-            },
-            {
-                "pillar": "Macro Support",
-                "status": "Positive" if mkt_bias == "BULLISH" else "Neutral",
-                "explanation": f"Broader market status is {str(mkt_status).lower()} with {breadth_desc} breadth.",
-            },
-        ]
+                "status": "Insufficient Data",
+                "explanation": "RSI (14) cannot be calculated due to insufficient candle history.",
+            })
+        elif rsi_val >= 55.0:
+            pillars.append({
+                "pillar": "Momentum Health",
+                "status": "Positive",
+                "explanation": f"RSI (14) at {rsi_val:.1f} reflects favorable buyer participation.",
+            })
+        elif rsi_val <= 45.0:
+            pillars.append({
+                "pillar": "Momentum Health",
+                "status": "Defensive",
+                "explanation": f"RSI (14) at {rsi_val:.1f} indicates bearish momentum expansion.",
+            })
+        else:
+            pillars.append({
+                "pillar": "Momentum Health",
+                "status": "Neutral",
+                "explanation": f"RSI (14) at {rsi_val:.1f} reflects neutral consolidation between buyers and sellers.",
+            })
+
+        # Pillar 3: Sector Confluence
+        if sec.get("relative_strength") in ["Strong", "Moderate"]:
+            sec_status = "Confirmed"
+        elif sec.get("relative_strength") in ["Weak", "Lagging"]:
+            sec_status = "Lagging"
+        else:
+            sec_status = "Neutral"
+        pillars.append({
+            "pillar": "Sector Confluence",
+            "status": sec_status,
+            "explanation": f"{sec_name} sector is {str(sec_trend).lower()}; stock {str(stock_vs_sec).lower()}.",
+        })
+
+        # Pillar 4: Macro Support
+        pillars.append({
+            "pillar": "Macro Support",
+            "status": "Positive" if mkt_bias == "BULLISH" else "Neutral",
+            "explanation": f"Broader market status is {str(mkt_status).lower()} with {breadth_desc} breadth.",
+        })
 
 
         # Citations
@@ -191,8 +314,12 @@ class GroundedAIExplainer:
             "scenarios": scenario_list,
             "aiConfidence": {
                 "score": score,
-                "level": "High" if score >= 80 else ("Medium" if score >= 65 else "Low"),
-                "note": f"Quantitative score derived from {len(pillars)} confirmed analytical pillars and {evidence['mlModelVersion']}.",
+                "level": "Low" if score is None else ("High" if score >= 80 else ("Medium" if score >= 65 else "Low")),
+                "note": (
+                    f"Quantitative score derived from {len(pillars)} confirmed analytical pillars and {evidence['mlModelVersion']}."
+                    if score is not None
+                    else "Quantitative score unavailable due to insufficient market data."
+                ),
             },
             "citations": citations,
         }

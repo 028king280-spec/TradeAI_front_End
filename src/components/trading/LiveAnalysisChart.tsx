@@ -58,7 +58,12 @@ export const LiveAnalysisChart: React.FC<LiveChartProps> = ({
   const [showEma, setShowEma] = useState<boolean>(true);
   const [showVolume, setShowVolume] = useState<boolean>(true);
   const [showSmc, setShowSmc] = useState<boolean>(true);
+  const [showFib, setShowFib] = useState<boolean>(true);
+  const [showSupplyDemand, setShowSupplyDemand] = useState<boolean>(true);
   const [smcOverlay, setSmcOverlay] = useState<any>(null);
+  const [fibOverlay, setFibOverlay] = useState<any>(null);
+  const [supplyDemandOverlay, setSupplyDemandOverlay] = useState<any[]>([]);
+  const [confluenceOverlay, setConfluenceOverlay] = useState<any>(null);
 
   // Live data hooks
   const { tick, connected } = useLiveTick(symbol);
@@ -82,6 +87,9 @@ export const LiveAnalysisChart: React.FC<LiveChartProps> = ({
       if (!isCancelled && res) {
         if (res.candles) setHistoricalCandles(res.candles);
         if (res.smcOverlay) setSmcOverlay(res.smcOverlay);
+        if (res.fibonacciOverlay) setFibOverlay(res.fibonacciOverlay);
+        if (res.supplyDemandOverlay) setSupplyDemandOverlay(res.supplyDemandOverlay);
+        if (res.confluenceOverlay) setConfluenceOverlay(res.confluenceOverlay);
       }
       setLoading(false);
     }
@@ -300,7 +308,27 @@ export const LiveAnalysisChart: React.FC<LiveChartProps> = ({
                     : 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]'
                 }`}
               >
-                SMC Zones
+                SMC
+              </button>
+              <button
+                onClick={() => setShowFib(!showFib)}
+                className={`px-2 py-1 text-[11px] tabular-nums rounded-md border transition-all ${
+                  showFib
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30 font-semibold'
+                    : 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                }`}
+              >
+                FIB
+              </button>
+              <button
+                onClick={() => setShowSupplyDemand(!showSupplyDemand)}
+                className={`px-2 py-1 text-[11px] tabular-nums rounded-md border transition-all ${
+                  showSupplyDemand
+                    ? 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30 font-semibold'
+                    : 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                }`}
+              >
+                S/D Zones
               </button>
             </div>
           </div>
@@ -308,6 +336,31 @@ export const LiveAnalysisChart: React.FC<LiveChartProps> = ({
 
         {/* ═══ LIVE ANALYSIS STRIP ═══ */}
         <div className="flex flex-wrap gap-2">
+          {/* Confluence Alignment Badge */}
+          {confluenceOverlay && confluenceOverlay.confluenceState !== 'INSUFFICIENT_DATA' && (
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] tabular-nums font-semibold border ${
+                confluenceOverlay.confluenceState === 'BULLISH_ALIGNMENT'
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                  : confluenceOverlay.confluenceState === 'BEARISH_ALIGNMENT'
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30'
+              }`}
+            >
+              <Signal className="w-3 h-3" />
+              <span>Confluence: {confluenceOverlay.confluenceState.replace('_', ' ')}</span>
+              <span className="text-[9px] opacity-80">({confluenceOverlay.confluenceScore > 0 ? '+' : ''}{confluenceOverlay.confluenceScore})</span>
+            </div>
+          )}
+
+          {/* Fibonacci Active Zone */}
+          {fibOverlay && fibOverlay.status === 'CONFIRMED' && fibOverlay.currentZone && (
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] tabular-nums font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+              <span className="font-semibold">Fib:</span>
+              <span>{fibOverlay.currentZone.replace(/_/g, ' ')}</span>
+              <span className="text-[9px] opacity-75">({fibOverlay.retracementDepthPercent}% depth)</span>
+            </div>
+          )}
           {/* RSI Badge */}
           {rsi !== null && (
             <div
@@ -622,6 +675,66 @@ export const LiveAnalysisChart: React.FC<LiveChartProps> = ({
                     }}
                   />
                 )}
+              </>
+            )}
+
+            {/* Fibonacci Retracement Overlays */}
+            {showFib && fibOverlay?.levels && (
+              <>
+                {fibOverlay.levels
+                  .filter((lvl: any) => [0.236, 0.382, 0.500, 0.618, 0.786].includes(lvl.ratio))
+                  .map((lvl: any, i: number) => {
+                    const isGolden = lvl.ratio === 0.618;
+                    const isEq = lvl.ratio === 0.500;
+                    const strokeColor = isGolden ? '#f59e0b' : isEq ? '#fb923c' : lvl.ratio === 0.786 ? '#a855f7' : '#38bdf8';
+                    return (
+                      <ReferenceLine
+                        key={`fib-${lvl.ratio}-${i}`}
+                        yAxisId="price"
+                        y={lvl.price}
+                        stroke={strokeColor}
+                        strokeWidth={isGolden || isEq ? 1.5 : 1}
+                        strokeDasharray={isGolden ? '2 2' : '4 4'}
+                        label={{
+                          value: `Fib ${lvl.name}${isGolden ? ' (Golden OTE)' : isEq ? ' (Eq)' : ''}: ₹${lvl.price.toLocaleString('en-IN')}`,
+                          fill: strokeColor,
+                          fontSize: 9,
+                          position: isGolden ? 'insideTopRight' : 'insideBottomRight',
+                        }}
+                      />
+                    );
+                  })}
+              </>
+            )}
+
+            {/* Supply & Demand Zones */}
+            {showSupplyDemand && supplyDemandOverlay && (
+              <>
+                {supplyDemandOverlay
+                  .filter((z: any) => ['FRESH', 'TESTED', 'PARTIALLY_MITIGATED'].includes(z.status))
+                  .slice(0, 4)
+                  .map((z: any, i: number) => {
+                    const isDemand = z.zoneType === 'DEMAND';
+                    const fillColor = isDemand ? 'rgba(16, 185, 129, 0.12)' : 'rgba(244, 63, 94, 0.12)';
+                    const strokeColor = isDemand ? '#10b981' : '#f43f5e';
+                    return (
+                      <ReferenceArea
+                        key={`sd-${z.id || i}`}
+                        yAxisId="price"
+                        y1={z.bottom}
+                        y2={z.top}
+                        fill={fillColor}
+                        stroke={strokeColor}
+                        strokeDasharray="2 2"
+                        label={{
+                          value: `${isDemand ? 'Demand' : 'Supply'} (${z.structureType || z.status}): ₹${z.bottom}-₹${z.top}`,
+                          fill: strokeColor,
+                          fontSize: 9,
+                          position: isDemand ? 'insideBottomLeft' : 'insideTopLeft',
+                        }}
+                      />
+                    );
+                  })}
               </>
             )}
 

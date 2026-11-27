@@ -12,12 +12,19 @@ class MarketRegimeEngine:
     @classmethod
     def evaluate_regime(
         cls,
-        indices: List[Dict[str, Any]],
+        indices: Any,
         breadth: Dict[str, Any]
     ) -> Dict[str, Any]:
-        nifty_quote = next((i for i in indices if "NIFTY 50" in i.get("name", "").upper() or i.get("symbol") == "NIFTY 50"), None)
-        bank_quote = next((i for i in indices if "BANK" in i.get("name", "").upper() or i.get("symbol") == "BANK NIFTY"), None)
-        vix_quote = next((i for i in indices if "VIX" in i.get("name", "").upper() or i.get("symbol") == "INDIA VIX"), None)
+        if isinstance(indices, dict):
+            indices_list = [v if isinstance(v, dict) else {"symbol": str(k), "name": str(k)} for k, v in indices.items()]
+        elif isinstance(indices, list):
+            indices_list = [i for i in indices if isinstance(i, dict)]
+        else:
+            indices_list = []
+
+        nifty_quote = next((i for i in indices_list if "NIFTY 50" in i.get("name", "").upper() or i.get("symbol") == "NIFTY 50"), None)
+        bank_quote = next((i for i in indices_list if "BANK" in i.get("name", "").upper() or i.get("symbol") == "BANK NIFTY"), None)
+        vix_quote = next((i for i in indices_list if "VIX" in i.get("name", "").upper() or i.get("symbol") == "INDIA VIX"), None)
 
         nifty_chg = nifty_quote.get("changePercent", 0.0) if nifty_quote else 0.5
         bank_chg = bank_quote.get("changePercent", 0.0) if bank_quote else 0.4

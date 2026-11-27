@@ -103,8 +103,27 @@ def _coerce_bool_flag(val: Any) -> Optional[bool]:
 
 def _to_ist_datetime(ts_raw: Any) -> Optional[datetime]:
     """Parses a timestamp scalar and converts or localizes it to IST timezone."""
-    if ts_raw is None or pd.isna(ts_raw):
+    if ts_raw is None:
         return None
+    if isinstance(ts_raw, (list, tuple, dict, set)):
+        return None
+    try:
+        if pd.isna(ts_raw):
+            return None
+    except Exception:
+        return None
+    if isinstance(ts_raw, datetime):
+        if ts_raw.tzinfo is None:
+            return ts_raw.replace(tzinfo=IST_ZONE)
+        return ts_raw.astimezone(IST_ZONE)
+    if isinstance(ts_raw, str):
+        try:
+            dt = datetime.fromisoformat(ts_raw)
+            if dt.tzinfo is None:
+                return dt.replace(tzinfo=IST_ZONE)
+            return dt.astimezone(IST_ZONE)
+        except Exception:
+            pass
     try:
         ts = pd.to_datetime(ts_raw)
     except Exception:
@@ -158,7 +177,7 @@ def _is_candle_complete(
         return False
 
     has_explicit_true = (closed_flag is True) or (complete_flag is True)
-    eff_now = _to_ist_datetime(now_ist) if now_ist is not None else MarketCalendar.now_ist()
+    eff_now = now_ist if isinstance(now_ist, datetime) else (_to_ist_datetime(now_ist) if now_ist is not None else MarketCalendar.now_ist())
     if eff_now is None:
         eff_now = MarketCalendar.now_ist()
 
@@ -192,7 +211,7 @@ def filter_completed_candles(
         return df
 
     eff_tf = timeframe or (df.attrs.get("timeframe") if hasattr(df, "attrs") else None)
-    eff_now = _to_ist_datetime(now_ist) if now_ist is not None else MarketCalendar.now_ist()
+    eff_now = now_ist if isinstance(now_ist, datetime) else (_to_ist_datetime(now_ist) if now_ist is not None else MarketCalendar.now_ist())
     if eff_now is None:
         eff_now = MarketCalendar.now_ist()
 

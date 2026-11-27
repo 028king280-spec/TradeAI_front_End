@@ -197,10 +197,13 @@ def test_protected_baseline_files_hashes_unchanged():
         "aivolve_trading.db": "8870d868aa300a7ebc0c51b5f820d8a7c467e3c33f2634edd1d7329afdff519f",
     }
 
+    from pathlib import Path
+    repo_root = Path(__file__).resolve().parents[2]
     for rel_path, expected_hash in expected_hashes.items():
-        assert os.path.exists(rel_path), f"Baseline file missing: {rel_path}"
+        file_path = repo_root / rel_path if not os.path.exists(rel_path) else Path(rel_path)
+        assert file_path.exists(), f"Baseline file missing: {rel_path}"
         h = hashlib.sha256()
-        with open(rel_path, "rb") as f:
+        with open(file_path, "rb") as f:
             while chunk := f.read(8192):
                 h.update(chunk)
         actual_hash = h.hexdigest()

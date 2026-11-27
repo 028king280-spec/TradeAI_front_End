@@ -1,10 +1,13 @@
+import asyncio
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.data.market_calendar import MarketCalendar
 from app.services.market_service import MarketService
 from app.services.signal_service import SignalService
+from app.data.providers.factory import get_market_data_provider
 from app.core.logging import logger
 
 scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
+_production_eval_lock = asyncio.Lock()
 
 
 async def pre_market_job():
@@ -36,11 +39,92 @@ async def intraday_refresh_job():
 async def post_market_job():
     """
     Runs at 15:35 PM IST after market close.
-    Saves final analysis snapshot and computes daily statistics.
+    Saves final analysis snapshot, computes daily statistics, and runs Master AI daily learning.
     """
     if not MarketCalendar.is_trading_day():
         return
     logger.info("Executing Post-Market Job: Finalizing daily market session snapshot")
+    try:
+        from app.options.master_ai_engine import master_ai_engine
+        provider = get_market_data_provider()
+        await master_ai_engine.run_daily_learning_cycle(provider)
+    except Exception as e:
+        logger.warning(f"Master AI daily post-market learning failed: {e}")
+
+
+async def evaluate_production_indices_job():
+    """
+    Evaluates 12-stage Policy A production analysis for benchmark indices (NIFTY 50, BANK NIFTY).
+    Observation-only: records telemetry and registers qualified signal metadata for tracking.
+    Does NOT automatically open paper trade positions.
+    Guards against overlapping execution using _production_eval_lock.
+    """
+    if not MarketCalendar.is_market_open():
+        return
+
+    if _production_eval_lock.locked():
+        logger.debug("Production evaluation job already in progress; skipping cycle.")
+        return
+
+    async with _production_eval_lock:
+        provider = get_market_data_provider()
+        indices_to_evaluate = ["NIFTY 50", "BANK NIFTY"]
+        
+        from app.db.database import async_session_factory
+        from app.options.pipeline_orchestrator import execute_production_signal_pipeline
+        from app.models.db_models import SignalEvaluationRecord
+
+        for index_name in indices_to_evaluate:
+            try:
+                async with async_session_factory() as session:
+                    pipeline_res = await execute_production_signal_pipeline(
+                        symbol=index_name,
+                        provider=provider,
+                        session=session,
+                    )
+                    
+                    # Evaluate candidate for automated paper trading admission (11 Institutional Gates)
+                    from app.options.paper_trading.auto_execution_manager import auto_paper_manager
+                    auto_admission_res = await auto_paper_manager.evaluate_and_admit(
+                        symbol=index_name,
+                        pipeline_res=pipeline_res,
+                        provider=provider,
+                        session=session,
+                    )
+
+                    stage_status = dict(pipeline_res.get("stage_status") or {})
+                    stage_status["signalState"] = auto_admission_res.get("state") or (
+                        "LIVE_POLICY_A_QUALIFIED" if pipeline_res.get("is_trade_qualified") else "PRE_MARKET_OUTLOOK"
+                    )
+                    stage_status["autoPaperAdmission"] = auto_admission_res
+
+                    # Persist decision telemetry
+                    session.add(SignalEvaluationRecord(
+                        symbol=index_name,
+                        data_status=str((pipeline_res.get("data_quality_report") or {}).get("feedStatus") or "DATA_UNAVAILABLE"),
+                        action=str(pipeline_res.get("action") or "NO_TRADE"),
+                        qualified=bool(pipeline_res.get("is_trade_qualified", False)),
+                        rejection_reasons=list(pipeline_res.get("rejection_reasons") or []),
+                        stage_status=stage_status,
+                        persisted_signal_id=pipeline_res.get("persisted_signal_id"),
+                    ))
+                    await session.commit()
+                    logger.info(
+                        f"Policy A scheduled evaluation for {index_name}: action={pipeline_res.get('action')}, "
+                        f"qualified={pipeline_res.get('is_trade_qualified')}, id={pipeline_res.get('persisted_signal_id')}, "
+                        f"autoAdmitted={auto_admission_res.get('admitted')}"
+                    )
+            except Exception as e:
+                logger.warning(f"Policy A scheduled evaluation failed for {index_name}: {e}")
+
+        # Run Master AI isolated self-learning evaluation & position monitoring
+        try:
+            from app.options.master_ai_engine import master_ai_engine
+            for index_name in indices_to_evaluate:
+                await master_ai_engine.evaluate_and_trade(index_name, provider)
+            await master_ai_engine.monitor_open_positions(provider)
+        except Exception as e:
+            logger.warning(f"Master AI scheduled evaluation failed: {e}")
 
 
 def start_scheduler():
@@ -49,6 +133,17 @@ def start_scheduler():
 
     # Intraday refresh every 2 minutes
     scheduler.add_job(intraday_refresh_job, "interval", minutes=2)
+
+    # Policy A 12-stage production analysis for NIFTY and BANKNIFTY every 2 minutes during market hours
+    scheduler.add_job(
+        evaluate_production_indices_job,
+        "interval",
+        minutes=2,
+        id="production_policy_a_indices_eval",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+    )
 
     # Post-market job at 15:35 PM IST Mon-Fri
     scheduler.add_job(post_market_job, "cron", day_of_week="mon-fri", hour=15, minute=35)

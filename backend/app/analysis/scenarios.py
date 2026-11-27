@@ -16,8 +16,11 @@ class ScenarioEngine:
         trend: str,
         atr: float
     ) -> Dict[str, Any]:
-        exp_high = expected_range.get("expectedHigh") or expected_range.get("expected_high", {"min": current_price * 1.01, "max": current_price * 1.02})
-        exp_low = expected_range.get("expectedLow") or expected_range.get("expected_low", {"min": current_price * 0.99, "max": current_price * 0.98})
+        exp_high = expected_range.get("expectedHigh") or expected_range.get("expected_high", {})
+        exp_low = expected_range.get("expectedLow") or expected_range.get("expected_low", {})
+
+        if current_price is None or current_price <= 0 or exp_high.get("min") is None:
+            return cls._insufficient_data_scenarios()
 
 
         r1 = next((lvl["price"] for lvl in sr_levels if lvl["label"] == "Resistance 1"), round(current_price * 1.012, 2))
@@ -90,4 +93,44 @@ class ScenarioEngine:
             "baseScenario": base_scenario,
             "bearishScenario": bearish_scenario,
             "outlookChanges": outlook_changes,
+        }
+
+    @classmethod
+    def _insufficient_data_scenarios(cls) -> Dict[str, Any]:
+        return {
+            "bullishScenario": {
+                "title": "Scenario Unavailable",
+                "type": "bullish",
+                "trigger": None,
+                "expectedZone": None,
+                "conditions": ["Market data unavailable or insufficient candle history"],
+                "confidence": "Low",
+                "explanation": "Scenario calculation unavailable due to insufficient verified market data.",
+                "invalidation": None,
+            },
+            "baseScenario": {
+                "title": "Scenario Unavailable",
+                "type": "base",
+                "trigger": None,
+                "expectedZone": None,
+                "conditions": ["Market data unavailable or insufficient candle history"],
+                "confidence": "Low",
+                "explanation": "Scenario calculation unavailable due to insufficient verified market data.",
+                "invalidation": None,
+            },
+            "bearishScenario": {
+                "title": "Scenario Unavailable",
+                "type": "bearish",
+                "trigger": None,
+                "expectedZone": None,
+                "conditions": ["Market data unavailable or insufficient candle history"],
+                "confidence": "Low",
+                "explanation": "Scenario calculation unavailable due to insufficient verified market data.",
+                "invalidation": None,
+            },
+            "outlookChanges": {
+                "bullishConfirmation": "Awaiting market data connection.",
+                "bearishConfirmation": "Awaiting market data connection.",
+                "risks": ["Real-time feeds unavailable; risk metrics not computed."],
+            },
         }

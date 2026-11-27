@@ -206,9 +206,11 @@ def evaluate_options_trade_setups(
                 contract_symbol = resolved.get("symbol")
                 token = str(resolved.get("token"))
                 expiry = resolved.get("expiry")
+                lot_size = int(resolved.get("lotsize") or lot_size)
             else:
-                contract_symbol = f"{clean_sym} {int(target_strike)} {opt_type}"
-                expiry = "Current Weekly Expiry"
+                contract_symbol = None
+                token = None
+                expiry = None
 
         # Calculate Black-Scholes Greeks
         greeks = calculate_black_scholes(

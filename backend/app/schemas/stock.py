@@ -8,30 +8,31 @@ class StockSearchItem(BaseModel):
     exchange: str
     category: str
     sector: str
-    currentPrice: float
-    change: float
-    changePercent: float
-    volume: str
-    trend: str
-    analysisScore: int
+    currentPrice: Optional[float] = None
+    change: Optional[float] = None
+    changePercent: Optional[float] = None
+    volume: Optional[str] = None
+    trend: Optional[str] = "Neutral"
+    analysisScore: Optional[int] = None
     isFno: bool = True
+    dataStatus: Optional[str] = "DATA_UNAVAILABLE"
 
 
 class StockQuote(BaseModel):
     symbol: str
     companyName: str
     exchange: str
-    currentPrice: float
-    change: float
-    changePercent: float
-    openPrice: float
-    dayHigh: float
-    dayLow: float
-    previousClose: float
-    volume: float
+    currentPrice: Optional[float] = None
+    change: Optional[float] = None
+    changePercent: Optional[float] = None
+    openPrice: Optional[float] = None
+    dayHigh: Optional[float] = None
+    dayLow: Optional[float] = None
+    previousClose: Optional[float] = None
+    volume: Optional[float] = None
     vwap: Optional[float] = None
     timestamp: str
-    dataStatus: str = "MOCK"  # LIVE, MOCK, STALE, UNAVAILABLE, MARKET_CLOSED
+    dataStatus: str = "MOCK"  # LIVE, MOCK, STALE, UNAVAILABLE, MARKET_CLOSED, DATA_OFFLINE
     feedStatus: Optional[str] = None
     isTradeQualified: Optional[bool] = False
     is_mock: Optional[bool] = False

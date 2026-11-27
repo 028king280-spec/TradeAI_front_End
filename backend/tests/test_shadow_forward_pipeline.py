@@ -253,8 +253,13 @@ def test_quota_and_forward_journal_persistence(tmp_path):
     assert dash["evidenceQuota"]["dataCompletenessStatus"] == "FORWARD_COLLECTION_IN_PROGRESS"
 
 
-def test_rest_api_shadow_forward_endpoints(client, auth_headers):
+def test_rest_api_shadow_forward_endpoints(client, auth_headers, tmp_path, monkeypatch):
     """TASK 7: Tests the REST API endpoints."""
+    # Isolate shadow pipeline journal to prevent duplicate collision and file pollution
+    isolated_journal = str(tmp_path / "test_shadow_forward_journal.json")
+    isolated_pipeline = ShadowForwardPipeline(journal_path=isolated_journal)
+    monkeypatch.setattr("app.options.paper_trading.shadow_forward_pipeline.shadow_pipeline", isolated_pipeline)
+
     # 1. GET shadow-forward-status
     res_status = client.get("/api/paper-trading/profit-protection/shadow-forward-status", headers=auth_headers)
     assert res_status.status_code == 200
@@ -273,7 +278,7 @@ def test_rest_api_shadow_forward_endpoints(client, auth_headers):
 
     # 3. POST shadow-opportunity/admit
     test_strike = 25850.0 + (int(time.time() * 1000) % 500)
-    test_symbol = f"NIFTY23NOV26{int(test_strike)}CE"
+    test_symbol = f"NIFTY23NOV26{int(test_strike)}_{uuid.uuid4().hex[:4].upper()}CE"
     res_admit = client.post(
         "/api/paper-trading/profit-protection/shadow-opportunity/admit",
         headers=auth_headers,
@@ -314,10 +319,13 @@ def test_protected_baseline_files_hashes_remain_pristine():
         "aivolve_trading.db": "8870d868aa300a7ebc0c51b5f820d8a7c467e3c33f2634edd1d7329afdff519f",
     }
 
+    from pathlib import Path
+    repo_root = Path(__file__).resolve().parents[2]
     for rel_path, expected_hash in expected_hashes.items():
-        assert os.path.exists(rel_path), f"Baseline file missing: {rel_path}"
+        file_path = repo_root / rel_path if not os.path.exists(rel_path) else Path(rel_path)
+        assert file_path.exists(), f"Baseline file missing: {rel_path}"
         h = hashlib.sha256()
-        with open(rel_path, "rb") as f:
+        with open(file_path, "rb") as f:
             while chunk := f.read(8192):
                 h.update(chunk)
         actual_hash = h.hexdigest()

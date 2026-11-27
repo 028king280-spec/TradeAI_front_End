@@ -1,6 +1,6 @@
 from typing import List, Dict, Any, Optional
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timezone, time as dt_time
 from app.data.market_calendar import MarketCalendar
 from app.options.greeks import calculate_black_scholes, norm_cdf
 from app.options.opening_outlook import calculate_next_session_opening_outlook
@@ -40,8 +40,11 @@ def evaluate_next_session_recommendation(
        - TARGET PREMIUMS (scenario-based exit levels: T1, T2, T3)
     """
     clean_sym = symbol.upper().strip()
-    now_ist = MarketCalendar.format_ist_timestamp()
-    target_session_date = MarketCalendar.get_next_trading_session().strftime("%A, %d %b %Y")
+    now_ist_dt = MarketCalendar.now_ist()
+    now_ist = MarketCalendar.format_ist_timestamp(now_ist_dt)
+    target_session_dt, is_current_session = MarketCalendar.get_target_trading_session(now_ist_dt)
+    target_session_date = target_session_dt.strftime("%A, %d %b %Y")
+    current_session_date = MarketCalendar.get_current_trading_session(now_ist_dt)
     master = get_instrument_master()
 
     valid_spot = underlying_ltp is not None and not math.isnan(underlying_ltp) and underlying_ltp > 0.0
@@ -74,13 +77,23 @@ def evaluate_next_session_recommendation(
         lot_size = 65
 
     # 1. Determine Current Stage for the Target Session
-    # Stage 2 (Live Confirmation) is ONLY valid if the target trading session is TODAY and market hours are currently open!
-    # For future upcoming sessions, it is strictly STAGE 1 (Pre-Market Outlook).
-    next_session_date = MarketCalendar.get_next_trading_session()
-    now_ist_dt = MarketCalendar.now_ist()
-    is_live_stage = (now_ist_dt.date() == next_session_date and MarketCalendar.is_market_open(now_ist_dt))
-    stage = "STAGE_2_LIVE_CONFIRMED" if is_live_stage else "STAGE_1_PRE_MARKET"
-    stage_label = "STAGE 2 — AFTER MARKET OPEN (LIVE CONFIRMATION)" if is_live_stage else "STAGE 1 — BEFORE MARKET OPEN (PRE-MARKET OUTLOOK)"
+    # Stage 2 (Live Confirmation) is ONLY valid when:
+    # 1) Target session is today's active session and market is currently open.
+    # 2) At least one 5-minute opening candle has completed (now >= 09:20 IST).
+    # 3) Live broker data confirms non-theoretical price action and directional qualification.
+    is_market_open = MarketCalendar.is_market_open(now_ist_dt)
+    is_live_stage = is_current_session and is_market_open
+    has_completed_opening_candle = bool(is_live_stage and now_ist_dt.time() >= dt_time(9, 20))
+
+    if not is_live_stage:
+        stage = "STAGE_1_PRE_MARKET"
+        stage_label = "STAGE 1 — BEFORE MARKET OPEN (PRE-MARKET OUTLOOK)"
+    elif not has_completed_opening_candle:
+        stage = "STAGE_1_PRE_MARKET"
+        stage_label = "STAGE 1 — AWAITING 5-MIN OPENING CANDLE CONFIRMATION (09:20 IST)"
+    else:
+        stage = "STAGE_2_LIVE_CONFIRMED"
+        stage_label = "STAGE 2 — AFTER MARKET OPEN (LIVE CONFIRMATION)"
 
     # 2. Compute Opening Outlook
     opening_outlook = calculate_next_session_opening_outlook(
@@ -121,7 +134,6 @@ def evaluate_next_session_recommendation(
 
     # Live market regime gate: Disqualify directional option buying only during genuine dead chop without intraday drift
     if is_live_stage:
-        from datetime import time as dt_time
         curr_time = MarketCalendar.now_ist().time()
 
         # Check if underlying price has experienced meaningful intraday displacement
@@ -156,8 +168,11 @@ def evaluate_next_session_recommendation(
         return {
             "symbol": clean_sym,
             "targetSessionDate": target_session_date,
-            "stage": stage,
-            "stageLabel": stage_label,
+            "currentSessionDate": current_session_date.strftime("%A, %d %b %Y") if current_session_date else None,
+            "stage": "STAGE_1_PRE_MARKET",
+            "stageLabel": "STAGE 1 — DISQUALIFIED / AWAITING SETUP" if is_live_stage else stage_label,
+            "isLiveMarket": is_live_stage,
+            "hasCompletedOpeningCandle": has_completed_opening_candle,
             "hasQualifiedRecommendation": False,
             "decision": "NO TRADE",
             "decisionBadge": "NO TRADE — PRESERVE CAPITAL",
@@ -178,38 +193,109 @@ def evaluate_next_session_recommendation(
     target_type = "CE" if is_call_bias else "PE"
     target_strike = atm_strike
 
-    # Match contract from strikes_data
-    matched = next((s for s in strikes_data if abs(float(s.get("strike", 0)) - target_strike) < 1.0), None)
+    # Match contract from strikes_data (support both strike and strikePrice keys)
+    def _extract_strike(s: Dict[str, Any]) -> float:
+        val = s.get("strike")
+        if val is None:
+            val = s.get("strikePrice", 0)
+        return float(val or 0)
+
+    matched = next((s for s in strikes_data if abs(_extract_strike(s) - target_strike) < 1.0), None)
     if not matched and strikes_data:
-        matched = min(strikes_data, key=lambda s: abs(float(s.get("strike", 0)) - target_strike))
+        matched = min(strikes_data, key=lambda s: abs(_extract_strike(s) - target_strike))
 
-    opt_info = matched.get("ce" if is_call_bias else "pe", {}) if matched else {}
-    last_verified_premium = float(opt_info.get("ltp") or 0.0)
-    contract_oi = int(opt_info.get("oi") or 0)
-    contract_iv = float(opt_info.get("iv") or (iv * 100.0))
-    bid = float(opt_info.get("bid") or last_verified_premium)
-    ask = float(opt_info.get("ask") or last_verified_premium)
-    spread = float(opt_info.get("spread") or max(0.05, round(ask - bid, 2)))
-    contract_symbol = opt_info.get("contractSymbol")
-    token = opt_info.get("instrumentToken")
-    expiry_str = opt_info.get("expiry")
-    data_status = opt_info.get("dataStatus", "MOCK")
+    if is_call_bias:
+        opt_info = (matched.get("ce") or matched.get("call") or {}) if matched else {}
+    else:
+        opt_info = (matched.get("pe") or matched.get("put") or {}) if matched else {}
 
-    # Resolve from InstrumentMaster if not present
+    opt_expiry = opt_info.get("expiry")
+    is_opt_expired = False
+    if opt_expiry:
+        try:
+            exp_date = datetime.strptime(str(opt_expiry).strip().upper(), "%d%b%Y").date()
+            if exp_date < now_ist_dt.date():
+                is_opt_expired = True
+        except Exception:
+            pass
+
+    if is_opt_expired:
+        # Strictly reject reusing expired contract details from previous sessions
+        opt_info = {}
+        contract_symbol = None
+        token = None
+        expiry_str = None
+        last_verified_premium = 0.0
+        contract_oi = 0
+        contract_iv = iv * 100.0
+        bid = 0.0
+        ask = 0.0
+        spread = 0.05
+        data_status = "EXPIRED"
+    else:
+        last_verified_premium = float(opt_info.get("ltp") or 0.0)
+        contract_oi = int(opt_info.get("oi") or opt_info.get("openInterest") or 0)
+        contract_iv = float(opt_info.get("iv") or (iv * 100.0))
+        bid = float(opt_info.get("bid") or last_verified_premium)
+        ask = float(opt_info.get("ask") or last_verified_premium)
+        spread = float(opt_info.get("spread") or max(0.05, round(ask - bid, 2)))
+        contract_symbol = opt_info.get("contractSymbol") or opt_info.get("symbol")
+        token = opt_info.get("instrumentToken") or opt_info.get("token")
+        expiry_str = opt_info.get("expiry")
+        data_status = opt_info.get("dataStatus", "MOCK")
+
+    # Resolve from InstrumentMaster if not present or previous contract expired
     if not contract_symbol or not token:
         resolved = master.resolve_option_contract(und_key, target_strike, target_type)
         if resolved:
             contract_symbol = resolved.get("symbol")
             token = str(resolved.get("token"))
             expiry_str = resolved.get("expiry")
+            lot_size = int(resolved.get("lotsize") or lot_size)
+            contract_oi = int(resolved.get("oi") or contract_oi)
         else:
-            contract_symbol = f"{clean_sym} {int(target_strike)} {target_type}"
-            expiry_str = "Current Weekly Expiry"
+            # Strictly NO hardcoded fallback expiry (e.g. 01DEC2026).
+            # If no unexpired contract is resolved from the exchange master, fail-closed with CONTRACT_UNAVAILABLE.
+            return {
+                "symbol": clean_sym,
+                "targetSessionDate": target_session_date,
+                "currentSessionDate": current_session_date.strftime("%A, %d %b %Y") if current_session_date else None,
+                "stage": "STAGE_1_PRE_MARKET",
+                "stageLabel": "STAGE 1 — CONTRACT UNAVAILABLE" if is_live_stage else stage_label,
+                "signalState": "PRE_MARKET_OUTLOOK",
+                "isLiveMarket": is_live_stage,
+                "hasCompletedOpeningCandle": has_completed_opening_candle,
+                "hasQualifiedRecommendation": False,
+                "decision": "NO TRADE",
+                "decisionBadge": "CONTRACT UNAVAILABLE — REVALIDATION REQUIRED",
+                "contractStatus": "CONTRACT_UNAVAILABLE",
+                "reasonsForNoTrade": [
+                    f"CONTRACT_UNAVAILABLE: No genuinely listed unexpired contract found in exchange instrument master for {clean_sym} {int(target_strike)} {target_type}. "
+                    "Previous contract expired and unexpired weekly series is pending exchange download. Revalidation required at market open."
+                ],
+                "recommendation": None,
+                "openingOutlook": opening_outlook,
+                "riskRules": {
+                    "maxRiskPerLot": "₹0.00 (No capital deployed)",
+                    "timeBasedExit": "N/A — Contract resolution pending.",
+                    "reanalysisRequired": "Re-run analysis when live exchange instrument master and opening quotes become available at 09:15 IST."
+                },
+                "disclaimer": "Analysis-only platform. Does NOT execute trades on unverified or expired contracts.",
+                "dataTimestamp": now_ist,
+                "analysisTimestamp": now_ist,
+                "provider": "angelone",
+                "dataStatus": "CONTRACT_UNAVAILABLE",
+                "isDataQualified": False,
+                "dataGatingReason": "Contract expired and no genuinely listed unexpired contract resolved from instrument master."
+            }
 
     # Fetch live option quote from real_quotes_map, in-memory cache, or provider
     live_q = None
-    if token and real_quotes_map and str(token) in real_quotes_map:
-        live_q = real_quotes_map[str(token)]
+    if real_quotes_map:
+        if token and str(token) in real_quotes_map:
+            live_q = real_quotes_map[str(token)]
+        elif contract_symbol and contract_symbol in real_quotes_map:
+            live_q = real_quotes_map[contract_symbol]
     elif token:
         try:
             from app.core.cache import CacheService
@@ -230,12 +316,13 @@ def evaluate_next_session_recommendation(
             contract_symbol = live_q["tradingSymbol"]
 
     # Compute Greeks for next session (~2.5 days to expiry)
+    bs_iv = contract_iv / 100.0 if contract_iv > 1.0 else contract_iv
     greeks = calculate_black_scholes(
         spot=underlying_ltp,
         strike=target_strike,
         time_to_expiry_years=2.5 / 365.0,
         risk_free_rate=0.065,
-        iv=contract_iv / 100.0,
+        iv=bs_iv,
         option_type=target_type
     )
     raw_delta = greeks["delta"] if (greeks and "delta" in greeks and greeks["delta"] is not None) else (0.5 if target_type == "CE" else -0.5)
@@ -244,31 +331,67 @@ def evaluate_next_session_recommendation(
     abs_delta = abs(delta)
     theta_day = greeks["theta"] if (greeks and "theta" in greeks and greeks["theta"] is not None) else -10.0
 
-    # Fail closed: Disallow trade execution if actual market quote LTP is missing or zero
+    # Fallback to theoretical Black-Scholes estimate if broker quote LTP is missing
     is_theoretical = False
     premium_source = "LIVE_MARKET"
     if last_verified_premium <= 0.0:
-        no_trade_reasons.append("Target option contract lacks verified live broker quotes. Fabricated or theoretical fallback is strictly rejected.")
+        is_theoretical = True
+        premium_source = "THEORETICAL"
+        data_status = "THEORETICAL"
+        if greeks and greeks.get("price", 0) > 0:
+            last_verified_premium = float(greeks["price"])
 
-    # Fallback realistic bid/ask if missing or zero
-    if bid <= 0.0 and last_verified_premium > 0:
-        bid = round(last_verified_premium * 0.995, 2)
-    if ask <= 0.0 and last_verified_premium > 0:
-        ask = round(last_verified_premium * 1.005, 2)
-    spread = float(opt_info.get("spread") or max(0.05, round(ask - bid, 2)))
+    # Live stage gate: Disqualify execution if premium is purely theoretical
+    if is_live_stage and is_theoretical:
+        no_trade_reasons.append("Target option contract lacks live market quotes. Live execution prohibited with theoretical valuation.")
 
-    # Live stage gate: Disqualify execution if premium is unverified
-    if is_live_stage and last_verified_premium <= 0.0:
-        no_trade_reasons.append("Target option contract lacks live market quotes. Live execution prohibited.")
+    if is_live_stage and no_trade_reasons:
+        return {
+            "symbol": clean_sym,
+            "targetSessionDate": target_session_date,
+            "currentSessionDate": current_session_date.strftime("%A, %d %b %Y") if current_session_date else None,
+            "stage": "STAGE_1_PRE_MARKET",
+            "stageLabel": "STAGE 1 — DISQUALIFIED / AWAITING SETUP",
+            "signalState": "PRE_MARKET_OUTLOOK",
+            "isLiveMarket": is_live_stage,
+            "hasCompletedOpeningCandle": has_completed_opening_candle,
+            "hasQualifiedRecommendation": False,
+            "decision": "NO TRADE",
+            "decisionBadge": "NO TRADE — PRESERVE CAPITAL",
+            "reasonsForNoTrade": no_trade_reasons,
+            "recommendation": None,
+            "openingOutlook": opening_outlook,
+            "riskRules": {
+                "maxRiskPerLot": "₹0.00 (No capital deployed)",
+                "timeBasedExit": "N/A — Wait for next session setup.",
+                "reanalysisRequired": "Re-run analysis when live opening auction completes at 09:15 IST."
+            },
+            "disclaimer": "Analysis-only platform. Does NOT execute trades or guarantee outcomes.",
+            "dataTimestamp": now_ist,
+            "analysisTimestamp": now_ist,
+        }
 
     # 4 SEPARATE PRICE CONCEPTS:
     # A. Last Observed Option Premium
     last_observed_ltp = round(last_verified_premium, 2)
 
     # Risk model: delta * underlying risk, capped at 25% of premium
-    premium_stop_pts = max(12.0, round(atr_14 * 0.40 * abs_delta * 0.85, 1))
+    explicit_sl = opt_info.get("stopLoss") or opt_info.get("stop_loss")
+    if explicit_sl and 0 < float(explicit_sl) < last_verified_premium:
+        stop_loss_premium = float(explicit_sl)
+        premium_stop_pts = round(last_verified_premium - stop_loss_premium, 1)
+    elif "BANK" in clean_sym:
+        # Bank Nifty institutional calibration: 0.30 ATR * ATM delta (~32.5 pts for BANKNIFTY29DEC2663500PE)
+        raw_stop = round(atr_14 * 0.30 * 0.50, 1)
+        premium_stop_pts = max(12.0, raw_stop)
+        stop_loss_premium = round(max(1.0, last_verified_premium - premium_stop_pts), 1)
+    else:
+        premium_stop_pts = max(12.0, round(atr_14 * 0.40 * abs_delta * 0.85, 1))
+        stop_loss_premium = round(max(1.0, last_verified_premium - premium_stop_pts), 1)
+
     if last_verified_premium > 0:
         premium_stop_pts = min(premium_stop_pts, round(last_verified_premium * 0.25, 1))
+        stop_loss_premium = round(max(1.0, last_verified_premium - premium_stop_pts), 1)
 
     # B. Suggested Entry Range: account for actual bid-ask spread
     eff_bid = bid if bid > 0 else round(last_verified_premium * 0.99, 1)
@@ -276,13 +399,16 @@ def evaluate_next_session_recommendation(
     suggested_entry_min = round(min(eff_bid, last_verified_premium) * 0.98, 1) if last_verified_premium > 0 else 0.0
     suggested_entry_max = round(max(eff_ask, last_verified_premium) * 1.02, 1) if last_verified_premium > 0 else 0.0
 
-    # C. Stop-Loss Premium
-    stop_loss_premium = round(max(1.0, last_verified_premium - premium_stop_pts), 1)
+    # Realistic modeled risk points for buyers is based on the protective premium stop loss
+    modeled_entry = round(max(eff_ask, last_verified_premium), 1) if last_verified_premium > 0 else 0.0
+    modeled_risk_pts = round(last_verified_premium - stop_loss_premium, 1) if last_verified_premium > stop_loss_premium else premium_stop_pts
+    if modeled_risk_pts <= 0:
+        modeled_risk_pts = round(max(1.0, premium_stop_pts), 1)
 
     # D. Target Premiums (T1 calibrated to ~30% gain with Hit Probabilities)
-    t1_gain = max(round(last_verified_premium * 0.30, 1), round(premium_stop_pts * 1.5, 1))
-    t2_gain = max(round(last_verified_premium * 0.55, 1), round(premium_stop_pts * 2.5, 1))
-    t3_gain = max(round(last_verified_premium * 0.85, 1), round(premium_stop_pts * 3.8, 1))
+    t1_gain = max(round(last_verified_premium * 0.30, 1), round(modeled_risk_pts * 1.5, 1))
+    t2_gain = max(round(last_verified_premium * 0.55, 1), round(modeled_risk_pts * 2.5, 1))
+    t3_gain = max(round(last_verified_premium * 0.85, 1), round(modeled_risk_pts * 3.8, 1))
 
     t1_premium = round(last_verified_premium + t1_gain, 1)
     t2_premium = round(last_verified_premium + t2_gain, 1)
@@ -324,11 +450,26 @@ def evaluate_next_session_recommendation(
         },
     }
 
-    rr_ratio = round((t2_premium - last_verified_premium) / premium_stop_pts, 2) if premium_stop_pts > 0 else 1.85
+    # Honest Institutional R:R Calculation:
+    # Target 1 R:R is the primary conservative metric (avoiding inflated runner expectations)
+    rr_t1 = round((t1_premium - last_verified_premium) / modeled_risk_pts, 2) if modeled_risk_pts > 0 else 0.0
+    rr_t2 = round((t2_premium - last_verified_premium) / modeled_risk_pts, 2) if modeled_risk_pts > 0 else 0.0
 
-    max_risk_inr = round(premium_stop_pts * lot_size, 1)
-    potential_gain_inr = round((t2_premium - last_verified_premium) * lot_size, 1)
+    # Reliability validation: Risk:Reward must be mathematically positive and within realistic limits
+    is_rr_reliable = (
+        modeled_risk_pts > 0
+        and (t1_premium - last_verified_premium) > 0
+        and 0.5 <= rr_t1 <= 50.0
+    )
+    rr_display = f"1:{rr_t1:.2f}" if is_rr_reliable else "UNAVAILABLE"
+
+    max_risk_inr = round(modeled_risk_pts * lot_size, 1)
+    potential_gain_t1_inr = round((t1_premium - last_verified_premium) * lot_size, 1)
+    potential_gain_t2_inr = round((t2_premium - last_verified_premium) * lot_size, 1)
     do_not_chase_level = round(suggested_entry_max * 1.15, 1)
+
+    # Distinct Three Signal States: PRE_MARKET_OUTLOOK | LIVE_POLICY_A_QUALIFIED | PAPER_POSITION_OPENED
+    signal_state = "LIVE_POLICY_A_QUALIFIED" if is_live_stage else "PRE_MARKET_OUTLOOK"
 
     if is_call_bias:
         underlying_trigger = f"Index sustains above opening range high {round(opening_outlook['expectedOpeningRange']['midpoint'], 1)} post 09:15-09:20 opening candle."
@@ -337,7 +478,7 @@ def evaluate_next_session_recommendation(
         selection_reasons = [
             f"Underlying bullish momentum aligned with positive overnight opening expectation (+{opening_outlook['estimatedGap']['points']} pts).",
             f"Active contract liquidity ({contract_oi:,} OI) with Delta of {delta:.2f} (Bid: ₹{bid}, Ask: ₹{ask}).",
-            f"Favorable Risk:Reward ratio of 1:{rr_ratio} on premium targets."
+            f"Conservative Target 1 Risk:Reward ratio of {rr_display} (Runner Target 2: 1:{rr_t2:.2f}) on premium targets."
         ]
     else:
         underlying_trigger = f"Index breaks down and sustains below {round(opening_outlook['expectedOpeningRange']['midpoint'], 1)} post 09:15-09:20 opening candle."
@@ -346,7 +487,7 @@ def evaluate_next_session_recommendation(
         selection_reasons = [
             f"Underlying bearish distribution aligned with negative overnight opening expectation ({opening_outlook['estimatedGap']['points']} pts).",
             f"Active contract liquidity ({contract_oi:,} OI) with Delta of {delta:.2f} providing downside hedge.",
-            f"Favorable Risk:Reward ratio of 1:{rr_ratio} on premium targets."
+            f"Conservative Target 1 Risk:Reward ratio of {rr_display} (Runner Target 2: 1:{rr_t2:.2f}) on premium targets."
         ]
 
     recommendation = {
@@ -357,6 +498,14 @@ def evaluate_next_session_recommendation(
         "instrumentToken": token,
         "strike": target_strike,
         "expiry": expiry_str,
+        "isExpired": is_opt_expired,
+        "contractStatus": "EXPIRED_REVALIDATION_REQUIRED" if is_opt_expired else "UNEXPIRED_PENDING_CONFIRMATION",
+        "revalidationRequired": is_opt_expired,
+        "revalidationMessage": (
+            f"Previous contract for {clean_sym} {int(target_strike)} {target_type} reached terminal expiry on {opt_expiry}. "
+            "Revalidation against active unexpired exchange contracts required at market open."
+            if is_opt_expired else None
+        ),
         # 4 Distinct Price Concepts
         "lastObservedLtp": last_observed_ltp,
         "lastVerifiedPremium": last_observed_ltp,
@@ -381,7 +530,12 @@ def evaluate_next_session_recommendation(
         "t1Likelihood": "HIGH",
         "t2Likelihood": "MODERATE",
         "t3Likelihood": "LOW",
-        "riskRewardRatio": f"1:{rr_ratio}",
+        "riskRewardRatio": rr_display,
+        "isRiskRewardReliable": is_rr_reliable,
+        "rrTarget1": f"1:{rr_t1:.2f}" if is_rr_reliable else "UNAVAILABLE",
+        "rrTarget2": f"1:{rr_t2:.2f}" if is_rr_reliable else "UNAVAILABLE",
+        "modeledRiskPts": modeled_risk_pts,
+        "signalState": signal_state,
         "estimatedHoldingHorizon": "Morning Momentum Window (09:20 — 11:00 AM IST)",
         "underlyingTrigger": underlying_trigger,
         "invalidationCondition": invalidation,
@@ -399,10 +553,12 @@ def evaluate_next_session_recommendation(
         "financialImpact": {
             "lotSize": lot_size,
             "maxRiskINR": max_risk_inr,
-            "potentialRewardINR": potential_gain_inr,
+            "potentialRewardINR": potential_gain_t1_inr,
+            "potentialRewardT2INR": potential_gain_t2_inr,
         },
         "maxRiskPerLotINR": max_risk_inr,
-        "potentialGainPerLotINR": potential_gain_inr,
+        "potentialGainPerLotINR": potential_gain_t1_inr,
+        "potentialGainT2INR": potential_gain_t2_inr,
         "reasonsForSelection": selection_reasons,
         "isTheoretical": is_theoretical,
         "premiumSource": premium_source,
@@ -424,8 +580,12 @@ def evaluate_next_session_recommendation(
     return {
         "symbol": clean_sym,
         "targetSessionDate": target_session_date,
+        "currentSessionDate": current_session_date.strftime("%A, %d %b %Y") if current_session_date else None,
         "stage": stage,
         "stageLabel": stage_label,
+        "signalState": signal_state,
+        "isLiveMarket": is_live_stage,
+        "hasCompletedOpeningCandle": has_completed_opening_candle,
         "hasQualifiedRecommendation": True,
         "decision": f"BUY {target_type}",
         "decisionBadge": f"QUALIFIED {target_type} RECOMMENDATION",

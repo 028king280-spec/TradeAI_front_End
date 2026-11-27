@@ -98,6 +98,16 @@ export const WhatAiLearnedPanel: React.FC<WhatAiLearnedPanelProps> = ({ onClose 
         </div>
       ) : (
         <div className="mt-5 space-y-6">
+          {/* Governance Notice Banner */}
+          {data.governanceNote && (
+            <div className="p-3 bg-amber-500/10 border border-amber-500/25 rounded-lg flex items-start gap-2.5 text-xs text-amber-300">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                <strong>Governance & Integrity Notice:</strong> {data.governanceNote}
+              </div>
+            </div>
+          )}
+
           {/* Dual ML Model Health Stats */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {/* XGBoost */}
@@ -107,18 +117,31 @@ export const WhatAiLearnedPanel: React.FC<WhatAiLearnedPanelProps> = ({ onClose 
                   <Zap className="w-3.5 h-3.5 text-emerald-400" />
                   XGBoost Classifier
                 </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  {data.models?.xgboost?.status || 'Active'}
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
+                  {data.models?.xgboost?.metricClassification || data.models?.xgboost?.status || 'HISTORICAL_RESEARCH'}
                 </span>
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-semibold text-emerald-400">
-                  {data.models?.xgboost?.accuracyPct ? `${data.models.xgboost.accuracyPct.toFixed(1)}%` : '71.4%'}
+                  {data.models?.xgboost?.accuracyPct != null
+                    ? `${data.models.xgboost.accuracyPct.toFixed(1)}%`
+                    : 'Unavailable'}
                 </span>
-                <span className="text-xs text-[var(--text-secondary)]">Validation Accuracy</span>
+                <span className="text-xs text-[var(--text-secondary)]">
+                  {data.models?.xgboost?.metricClassification === 'IN_SAMPLE_ONLY' || data.models?.xgboost?.metricClassification === 'HISTORICAL_RESEARCH'
+                    ? 'In-Sample Calibration'
+                    : 'Validation Accuracy'}
+                </span>
               </div>
               <div className="text-[11px] text-[var(--text-secondary)] mt-2 flex justify-between">
-                <span>ROC-AUC: <strong className="text-[var(--text-primary)]">{data.models?.xgboost?.rocAuc?.toFixed(2) || '0.88'}</strong></span>
+                <span>
+                  ROC-AUC:{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {data.models?.xgboost?.rocAuc != null
+                      ? data.models.xgboost.rocAuc.toFixed(2)
+                      : 'Unavailable (Pending OOS)'}
+                  </strong>
+                </span>
                 <span>Hyperparameters: Depth 4, LR 0.15</span>
               </div>
             </div>
@@ -130,15 +153,21 @@ export const WhatAiLearnedPanel: React.FC<WhatAiLearnedPanelProps> = ({ onClose 
                   <Cpu className="w-3.5 h-3.5 text-[var(--accent-blue)]" />
                   MLP Neural Network
                 </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] border border-[var(--accent-blue)]/20">
-                  {data.models?.neuralNetwork?.status || 'Active'}
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--accent-blue)]/10 text-[var(--accent-blue)] border border-[var(--accent-blue)]/20 font-mono">
+                  {data.models?.neuralNetwork?.metricClassification || data.models?.neuralNetwork?.status || 'HISTORICAL_RESEARCH'}
                 </span>
               </div>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-semibold text-[var(--accent-blue)]">
-                  {data.models?.neuralNetwork?.accuracyPct ? `${data.models.neuralNetwork.accuracyPct.toFixed(1)}%` : '70.0%'}
+                  {data.models?.neuralNetwork?.accuracyPct != null
+                    ? `${data.models.neuralNetwork.accuracyPct.toFixed(1)}%`
+                    : 'Unavailable'}
                 </span>
-                <span className="text-xs text-[var(--text-secondary)]">Classification Rate</span>
+                <span className="text-xs text-[var(--text-secondary)]">
+                  {data.models?.neuralNetwork?.metricClassification === 'IN_SAMPLE_ONLY' || data.models?.neuralNetwork?.metricClassification === 'HISTORICAL_RESEARCH'
+                    ? 'In-Sample Calibration'
+                    : 'Classification Rate'}
+                </span>
               </div>
               <div className="text-[11px] text-[var(--text-secondary)] mt-2 flex justify-between">
                 <span>Layers: <strong className="text-[var(--text-primary)]">{data.models?.neuralNetwork?.hiddenLayers || '(32, 16)'}</strong></span>

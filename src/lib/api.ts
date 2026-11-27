@@ -410,6 +410,73 @@ async function fetchFromBackend<T>(endpoint: string, options?: RequestInit): Pro
   }
 }
 
+export function isDemoModeEnabled(): boolean {
+  if (typeof window !== 'undefined') {
+    const searchParams = new URLSearchParams(window.location.search);
+    if (searchParams.get('demo') === 'true') return true;
+    if (localStorage.getItem('AIVOLVE_DEMO_MODE') === 'true') return true;
+  }
+  return process.env.NEXT_PUBLIC_DEMO_MODE === 'true';
+}
+
+const UNAVAILABLE_MARKET_SENTIMENT: MarketSentiment = {
+  score: 50,
+  status: 'Neutral',
+  confidence: 'Low',
+  marketBreadth: {
+    advancing: 0,
+    declining: 0,
+    unchanged: 0,
+    ratio: 1.0,
+  },
+  marketMomentum: 'Neutral',
+  volatility: 'Moderate',
+  liquidityCondition: 'Average',
+  lastUpdated: 'Data Unavailable',
+};
+
+const UNAVAILABLE_OBSERVER_DATA: ObserverIntelligenceData = {
+  title: "MARKET SENTIMENT & BIAS RADAR",
+  subtitle: "SIGNAL INTELLIGENCE ARRAY · PATTERN RECOGNITION ENGINE",
+  marketSession: "Closed",
+  timestamp: "N/A",
+  isLive: false,
+  marketHealth: {
+    score: 0,
+    label: "Data Unavailable",
+  },
+  marketStatus: {
+    bullish: 0,
+    bearish: 0,
+    neutral: 100,
+  },
+  fgIndex: {
+    value: 0.5,
+    label: "Neutral",
+    prevValue: 0.5,
+    changePercent: 0,
+  },
+  vix: {
+    value: 0,
+    prevValue: 0,
+    changePercent: 0,
+    sparkline: [],
+  },
+  assets: [],
+  trendActivity: {
+    bullish: { count: 0, percent: 0 },
+    bearish: { count: 0, percent: 0 },
+    neutral: { count: 0, percent: 100 },
+    volatile: { count: 0, percent: 0 },
+  },
+  recentSignals: [],
+  keyHighlights: {
+    topGainer: { symbol: "—", change: "0.0%" },
+    topLoser: { symbol: "—", change: "0.0%" },
+    marketBias: "NEUTRAL",
+  },
+};
+
 export const apiClient = {
   /**
    * Check backend health and market data provider status
@@ -423,7 +490,10 @@ export const apiClient = {
    */
   async getMarketOverview(): Promise<MarketIndex[]> {
     const data = await fetchFromBackend<MarketIndex[]>('/api/market/overview');
-    return data || MOCK_INDICES;
+    if (data && Array.isArray(data)) {
+      return data;
+    }
+    return isDemoModeEnabled() ? MOCK_INDICES : [];
   },
 
   /**
@@ -431,29 +501,40 @@ export const apiClient = {
    */
   async getMarketSentiment(): Promise<MarketSentiment> {
     const data = await fetchFromBackend<MarketSentiment>('/api/market/sentiment');
-    return data || MOCK_MARKET_SENTIMENT;
+    if (data) {
+      return data;
+    }
+    return isDemoModeEnabled() ? MOCK_MARKET_SENTIMENT : UNAVAILABLE_MARKET_SENTIMENT;
   },
 
   /**
    * Fetch Top CALL candidates
+   * Stage 2 Integrity: Valid empty array remains empty. Offline backend does not invent fake calls.
    */
   async getTopCallCandidates(): Promise<SignalCandidate[]> {
     const data = await fetchFromBackend<SignalCandidate[]>('/api/signals/calls');
-    if (data && Array.isArray(data) && data.length > 0) {
+    if (data && Array.isArray(data)) {
       return data;
     }
-    return MOCK_CALL_CANDIDATES.filter((c) => c.qualified && c.analysisScore >= 80).slice(0, 5);
+    if (isDemoModeEnabled()) {
+      return MOCK_CALL_CANDIDATES.filter((c) => c.qualified && c.analysisScore >= 80).slice(0, 5);
+    }
+    return [];
   },
 
   /**
    * Fetch Top PUT candidates
+   * Stage 2 Integrity: Valid empty array remains empty. Offline backend does not invent fake puts.
    */
   async getTopPutCandidates(): Promise<SignalCandidate[]> {
     const data = await fetchFromBackend<SignalCandidate[]>('/api/signals/puts');
-    if (data && Array.isArray(data) && data.length > 0) {
+    if (data && Array.isArray(data)) {
       return data;
     }
-    return MOCK_PUT_CANDIDATES.filter((c) => c.qualified && c.analysisScore >= 75).slice(0, 5);
+    if (isDemoModeEnabled()) {
+      return MOCK_PUT_CANDIDATES.filter((c) => c.qualified && c.analysisScore >= 75).slice(0, 5);
+    }
+    return [];
   },
 
   /**
@@ -461,7 +542,7 @@ export const apiClient = {
    */
   async getTodaySignals(): Promise<{ calls: SignalCandidate[]; puts: SignalCandidate[] }> {
     const data = await fetchFromBackend<{ calls: SignalCandidate[]; puts: SignalCandidate[] }>('/api/signals/today');
-    if (data && data.calls && data.puts) {
+    if (data && Array.isArray(data.calls) && Array.isArray(data.puts)) {
       return data;
     }
     const calls = await this.getTopCallCandidates();
@@ -474,7 +555,10 @@ export const apiClient = {
    */
   async getMarketDrivers(): Promise<MarketDriver[]> {
     const data = await fetchFromBackend<MarketDriver[]>('/api/market/drivers');
-    return data || MOCK_MARKET_DRIVERS;
+    if (data && Array.isArray(data)) {
+      return data;
+    }
+    return isDemoModeEnabled() ? MOCK_MARKET_DRIVERS : [];
   },
 
   /**
@@ -482,7 +566,10 @@ export const apiClient = {
    */
   async getSectorHeatmap(): Promise<SectorHeatmapItem[]> {
     const data = await fetchFromBackend<SectorHeatmapItem[]>('/api/market/sectors');
-    return data || MOCK_SECTOR_HEATMAP;
+    if (data && Array.isArray(data)) {
+      return data;
+    }
+    return isDemoModeEnabled() ? MOCK_SECTOR_HEATMAP : [];
   },
 
   /**
@@ -490,7 +577,10 @@ export const apiClient = {
    */
   async getRecentSignals(): Promise<RecentAISignal[]> {
     const data = await fetchFromBackend<RecentAISignal[]>('/api/market/recent-signals');
-    return data || MOCK_RECENT_SIGNALS;
+    if (data && Array.isArray(data)) {
+      return data;
+    }
+    return isDemoModeEnabled() ? MOCK_RECENT_SIGNALS : [];
   },
 
   /**
@@ -498,7 +588,10 @@ export const apiClient = {
    */
   async getObserverIntelligence(): Promise<ObserverIntelligenceData> {
     const data = await fetchFromBackend<ObserverIntelligenceData>('/api/market/observer');
-    return data || MOCK_OBSERVER_DATA;
+    if (data) {
+      return data;
+    }
+    return isDemoModeEnabled() ? MOCK_OBSERVER_DATA : UNAVAILABLE_OBSERVER_DATA;
   },
 
   /**
@@ -514,29 +607,34 @@ export const apiClient = {
     if (filters?.cap) params.append('cap', filters.cap);
 
     const data = await fetchFromBackend<typeof ALL_SEARCH_STOCKS>(`/api/stocks/search?${params.toString()}`);
-    if (data && Array.isArray(data) && data.length > 0) {
+    if (data && Array.isArray(data)) {
       return data;
     }
 
-    // Local fallback
-    const q = query.trim().toUpperCase();
-    let results = ALL_SEARCH_STOCKS;
-    if (q) {
-      results = results.filter(
-        (s) => s.symbol.toUpperCase().includes(q) || s.companyName.toUpperCase().includes(q)
-      );
+    if (isDemoModeEnabled()) {
+      // Local fallback in demo mode
+      const q = query.trim().toUpperCase();
+      let results = ALL_SEARCH_STOCKS;
+      if (q) {
+        results = results.filter(
+          (s) => s.symbol.toUpperCase().includes(q) || s.companyName.toUpperCase().includes(q)
+        );
+      }
+      if (filters?.exchange && filters.exchange !== 'ALL') {
+        results = results.filter((s) => s.exchange === filters.exchange);
+      }
+      if (filters?.cap && filters.cap !== 'ALL') {
+        results = results.filter((s) => s.category === filters.cap);
+      }
+      return results;
     }
-    if (filters?.exchange && filters.exchange !== 'ALL') {
-      results = results.filter((s) => s.exchange === filters.exchange);
-    }
-    if (filters?.cap && filters.cap !== 'ALL') {
-      results = results.filter((s) => s.category === filters.cap);
-    }
-    return results;
+
+    return [];
   },
 
   /**
    * Fetch complete stock analytical dossier
+   * Stage 2 Integrity: Never returns fabricated analysis in connected mode.
    */
   async getStockAnalysis(symbol: string): Promise<StockAnalysis | null> {
     const data = await fetchFromBackend<StockAnalysis>(`/api/stocks/${symbol.toUpperCase()}/analysis`);
@@ -544,10 +642,12 @@ export const apiClient = {
       return data;
     }
 
-    // Fallback to local mock analysis
-    const upper = symbol.toUpperCase();
-    if (MOCK_STOCK_ANALYSES[upper]) {
-      return MOCK_STOCK_ANALYSES[upper];
+    // Only in explicit demo mode fallback to local mock analysis
+    if (isDemoModeEnabled()) {
+      const upper = symbol.toUpperCase();
+      if (MOCK_STOCK_ANALYSES[upper]) {
+        return MOCK_STOCK_ANALYSES[upper];
+      }
     }
     return null;
   },

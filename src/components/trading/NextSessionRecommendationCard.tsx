@@ -10,6 +10,23 @@ interface NextSessionRecommendationCardProps {
   onOpenBacktest?: () => void;
 }
 
+function isContractExpired(expiryStr?: string | null): boolean {
+  if (!expiryStr) return false;
+  const match = expiryStr.trim().match(/^(\d{1,2})([A-Za-z]{3})(\d{4})$/);
+  if (!match) return false;
+  const day = parseInt(match[1], 10);
+  const monthStr = match[2].toUpperCase();
+  const year = parseInt(match[3], 10);
+  const months: Record<string, number> = {
+    JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5,
+    JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11,
+  };
+  const month = months[monthStr];
+  if (month === undefined) return false;
+  const expDate = new Date(year, month, day, 15, 30, 0);
+  return new Date() > expDate;
+}
+
 export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCardProps> = ({
   data,
   onOpenBacktest,
@@ -21,10 +38,28 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
   const isLiveStage = data.stage === 'STAGE_2_LIVE_CONFIRMED';
   const hasQualified = data.hasQualifiedRecommendation && data.recommendation !== null;
   const rec: QualifiedNextSessionSetup | null = data.recommendation;
+  const isExpired = rec ? Boolean((rec as any).isExpired) || isContractExpired(rec.expiry) : false;
 
-  const handleExecutePaperTrade = () => {
+  const handleExecutePaperTrade = async () => {
     if (!rec) return;
-    const lotSize = rec.financialImpact?.lotSize || (data.symbol.includes('BANK') ? 15 : data.symbol.includes('SENSEX') ? 10 : 65);
+
+    if (isExpired) {
+      setToastMessage(
+        `Order Blocked: Contract '${rec.contractSymbol}' expired on ${rec.expiry}. Revalidation required for unexpired contract.`
+      );
+      setTimeout(() => setToastMessage(null), 6000);
+      return;
+    }
+
+    if (!isLiveStage) {
+      setToastMessage(
+        `Pre-Market Stage: Market is closed. Execution requires live market open (09:15 AM IST) on ${data.targetSessionDate || 'next trading session'} and completed 5-minute confirmation candle. Never force an unconfirmed trade.`
+      );
+      setTimeout(() => setToastMessage(null), 6000);
+      return;
+    }
+
+    const lotSize = rec.financialImpact?.lotSize || (data.symbol.includes('BANK') ? 30 : data.symbol.includes('SENSEX') ? 10 : 65);
     const entryPrice = rec.lastVerifiedPremium || 120.0;
 
     const setup: OptionTradeSetup = {
@@ -60,9 +95,25 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
       smcModel: 'Next-Session Institutional Setup',
     };
 
-    const res = paperTradingManager.openPosition(setup, 1);
+    setToastMessage(`Submitting paper order for ${setup.contractSymbol} to backend risk engine...`);
+    const res = await paperTradingManager.openPositionBackend({
+      instrument: setup.index,
+      contractSymbol: setup.contractSymbol,
+      bias: setup.bias as 'CE' | 'PE',
+      strike: setup.strike,
+      expiry: setup.expiry,
+      entryPremium: entryPrice,
+      lots: 1,
+      lotSize: lotSize,
+      stopLoss: setup.stopLoss,
+      target1: setup.target1,
+      target2: setup.target2,
+      target3: setup.target3,
+      strategy: (setup as any).smcModel || 'Next-Session Institutional Setup',
+    });
+
     setToastMessage(res.message);
-    setTimeout(() => setToastMessage(null), 5000);
+    setTimeout(() => setToastMessage(null), 6000);
   };
 
   return (
@@ -93,12 +144,16 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
               </h3>
               <span
                 className={`text-[10px] px-2 py-0.5 rounded-md font-semibold border ${
-                  hasQualified
+                  isExpired
+                    ? 'bg-rose-50 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/20'
+                    : hasQualified
                     ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20'
                     : 'bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-500/20'
                 }`}
               >
-                {data.decisionBadge || (hasQualified ? 'QUALIFIED SETUP' : 'NO TRADE — PRESERVE CAPITAL')}
+                {isExpired
+                  ? 'EXPIRED / REVALIDATION REQUIRED'
+                  : data.decisionBadge || (hasQualified ? 'QUALIFIED SETUP' : 'NO TRADE — PRESERVE CAPITAL')}
               </span>
             </div>
             <div className="text-xs text-[var(--text-muted)] mt-0.5">
@@ -111,15 +166,18 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
           {hasQualified && rec && (
             <button
               onClick={handleExecutePaperTrade}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white flex items-center gap-1.5 transition-all shadow-sm cursor-pointer ${
-                rec.optionType === 'CE'
-                  ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'bg-rose-600 hover:bg-rose-700'
+              disabled={isExpired}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm ${
+                isExpired
+                  ? 'bg-slate-400 dark:bg-slate-700 text-slate-100 cursor-not-allowed opacity-75'
+                  : rec.optionType === 'CE'
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                  : 'bg-rose-600 hover:bg-rose-700 text-white cursor-pointer'
               }`}
-              title="Execute 1 Lot Simulated Paper Trade"
+              title={isExpired ? 'Contract has expired. Revalidation required.' : 'Execute 1 Lot Simulated Paper Trade'}
             >
               <Gamepad2 className="w-3.5 h-3.5" />
-              <span>1-Click Paper Trade</span>
+              <span>{isExpired ? 'Revalidation Required' : '1-Click Paper Trade'}</span>
             </button>
           )}
 
@@ -146,6 +204,18 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
           </div>
         </div>
       </div>
+
+      {/* Expired Contract Warning Banner */}
+      {isExpired && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2.5">
+          <AlertOctagon className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <strong className="font-semibold">Contract Expired (Revalidation Required):</strong>{' '}
+            The recommended contract <code className="bg-rose-500/20 px-1 py-0.5 rounded font-mono font-semibold">{rec?.contractSymbol}</code> reached terminal expiry on {rec?.expiry}.
+            Placing orders on expired derivative contracts is strictly barred. A genuinely listed unexpired contract (e.g. 01DEC2026 weekly expiry) and fresh quotes will be resolved from Angel One instrument master before market open.
+          </div>
+        </div>
+      )}
 
       {/* STAGE DESCRIPTION BANNER */}
       <div className="rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] p-3 text-xs text-[var(--text-secondary)] flex items-start gap-2.5">
@@ -257,8 +327,11 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
               </div>
 
               <div className="flex items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-md bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] font-semibold tabular-nums">
-                  R:R {rec.riskRewardRatio}
+                <span
+                  className="px-2.5 py-1 rounded-md bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] font-semibold tabular-nums"
+                  title={`Target 1 R:R: ${rec.riskRewardRatio} | Runner Target 2 R:R: ${(rec as any).rrTarget2 || 'N/A'}`}
+                >
+                  R:R {rec.riskRewardRatio} {(rec as any).rrTarget2 ? `(T1)` : ''}
                 </span>
                 <span className="px-2.5 py-1 rounded-md bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] font-semibold tabular-nums">
                   Delta: {rec.greeks?.delta?.toFixed(2) || '0.50'}
@@ -441,21 +514,30 @@ export const NextSessionRecommendationCard: React.FC<NextSessionRecommendationCa
                     Simulate this Trade in Paper Trading
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    1 Lot ({rec.financialImpact?.lotSize || (rec as any).lotSize || 65} qty) • Max Risk ₹{rec.financialImpact?.maxRiskINR?.toLocaleString('en-IN') || (rec as any).maxRiskPerLotINR || '780'} • Live SL & Target tracking
+                    1 Lot ({rec.financialImpact?.lotSize || (rec as any).lotSize || (data.symbol.includes('BANK') ? 30 : 65)} qty) • Max Risk ₹{rec.financialImpact?.maxRiskINR?.toLocaleString('en-IN') || (rec as any).maxRiskPerLotINR || '975'} • Live SL & Target tracking
                   </span>
                 </div>
               </div>
 
               <button
                 onClick={handleExecutePaperTrade}
-                className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-md cursor-pointer text-white ${
-                  rec.optionType === 'CE'
-                    ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20'
-                    : 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
+                disabled={isExpired}
+                className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all shadow-md ${
+                  isExpired
+                    ? 'bg-slate-400 dark:bg-slate-700 text-slate-100 cursor-not-allowed opacity-75'
+                    : rec.optionType === 'CE'
+                    ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20 text-white cursor-pointer'
+                    : 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20 text-white cursor-pointer'
                 }`}
               >
                 <Gamepad2 className="w-4 h-4" />
-                <span>Execute 1-Click Paper Trade (1 Lot)</span>
+                <span>
+                  {isExpired
+                    ? 'Revalidation Required — Contract Expired'
+                    : isLiveStage
+                    ? 'Execute 1-Click Paper Trade (1 Lot)'
+                    : 'Pre-Market Outlook (Execution at 09:15 IST)'}
+                </span>
               </button>
             </div>
           </div>

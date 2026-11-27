@@ -28,7 +28,7 @@ def _normalize_api_data_status(raw_status: Any, is_mock: bool = False) -> str:
         return "LIVE"
     if status_str in ("MARKET_CLOSED", "VERIFIED_EOD", "EOD"):
         return "MARKET_CLOSED"
-    if status_str in ("STALE", "DATA_OFFLINE", "UNAVAILABLE"):
+    if status_str in ("STALE", "DATA_OFFLINE", "UNAVAILABLE", "INSUFFICIENT_DATA"):
         return status_str
     return "UNAVAILABLE"
 
@@ -124,6 +124,35 @@ async def get_stock_technical(symbol: str):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to retrieve technical indicators for '{clean_sym}': {e}"
+        )
+
+
+@router.get("/{symbol}/technical-confluence", response_model=ApiResponse[dict])
+async def get_stock_technical_confluence(symbol: str):
+    """
+    Returns multi-factor technical confluence report for Indian equities:
+    Fibonacci retracement, Supply & Demand zones, Advanced Patterns, and Confluence score.
+    Strictly read-only OBSERVATION_ONLY & PAPER_TRADING_ONLY.
+    """
+    from app.services.analysis_service import AnalysisService
+    clean_sym = sanitize_stock_symbol(symbol)
+    try:
+        analysis = await AnalysisService.get_analysis(clean_sym)
+        return ApiResponse(
+            success=True,
+            data={
+                "symbol": clean_sym,
+                "technicalConfluence": analysis.get("technicalConfluence"),
+                "fibonacci": analysis.get("fibonacci"),
+                "supplyDemandZones": analysis.get("supplyDemandZones"),
+                "patterns": analysis.get("patterns"),
+            },
+            dataStatus=_normalize_api_data_status(analysis.get("dataStatus")),
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to retrieve technical confluence for '{clean_sym}': {e}"
         )
 
 

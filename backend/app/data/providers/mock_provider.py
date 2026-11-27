@@ -405,7 +405,8 @@ class MockMarketDataProvider(MarketDataProvider):
         self,
         symbol: str,
         timeframe: str = "15m",
-        live_price: Optional[float] = None
+        live_price: Optional[float] = None,
+        warmup_sessions: Optional[int] = None,
     ) -> pd.DataFrame:
         info = self._get_stock_info(symbol)
         base = float(live_price) if (live_price is not None and live_price > 0) else info["basePrice"]

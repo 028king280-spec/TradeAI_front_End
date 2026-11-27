@@ -224,7 +224,7 @@ def test_03_valid_long_position_close(isolated_env):
     assert state["totalRealizedNetPnl"] > 0
 
 
-def test_04_sl_and_target_monitoring_and_exits(isolated_env):
+def test_04_sl_and_target_monitoring_and_exits(isolated_env, simulated_market_clock):
     """Test 4: Live tick price monitoring triggers stop-loss and target exits automatically."""
     engine = isolated_env["engine"]
     pos_res = engine.open_position(

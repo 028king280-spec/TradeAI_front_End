@@ -205,14 +205,27 @@ export interface OptionsMarketSentiment {
 
 export interface DetectedChartPattern {
   patternName: string;
+  symbol?: string;
   timeframe: string;
-  detectionTimestamp: string;
+  detectionTimestamp?: string;
+  detectedAt?: string;
+  confirmedAt?: string | null;
+  patternDirection?: SentimentDirection;
   interpretation: SentimentDirection;
   confirmed: boolean;
-  relevantPriceLevels: Record<string, number>;
+  breakoutStatus?: 'FORMING' | 'CONFIRMED' | 'INVALIDATED' | 'EXPIRED';
+  formationStart?: string;
+  formationEnd?: string;
+  keyPriceLevels?: Record<string, number>;
+  relevantPriceLevels?: Record<string, number>;
+  confirmationLevel?: number;
+  invalidationLevel?: number;
+  volumeConfirmation?: boolean;
   confirmationCondition: string;
   invalidationCondition: string;
   confidence: string;
+  sourceCandleIds?: string[];
+  rejectionReasons?: string[];
   description: string;
 }
 
@@ -691,4 +704,82 @@ export interface ResearchSetupEvaluation {
     targetPremium: number;
     grossRewardRisk: number;
   };
+}
+
+export interface FibonacciLevel {
+  ratio: number;
+  name: string;
+  label: string;
+  price: number;
+  type: 'ANCHOR' | 'RETRACEMENT' | 'EQUILIBRIUM' | 'EXTENSION';
+  isFibonacciRatio: boolean;
+  description: string;
+}
+
+export interface FibonacciOverlay {
+  status: 'CONFIRMED' | 'INSUFFICIENT_DATA';
+  timeframe: string;
+  direction: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  swingHigh?: { price: number; timestamp: string; index: number };
+  swingLow?: { price: number; timestamp: string; index: number };
+  swingRange: number;
+  currentPrice: number;
+  currentZone: string;
+  retracementDepthPercent: number;
+  invalidationLevel?: number;
+  nearestLevels?: { below?: FibonacciLevel; above?: FibonacciLevel };
+  levels: FibonacciLevel[];
+  confluenceNotes: string[];
+  dataQuality: string;
+}
+
+export interface SupplyDemandZone {
+  id: string;
+  zoneType: 'DEMAND' | 'SUPPLY';
+  structureType: 'RBR' | 'DBR' | 'DBD' | 'RBD';
+  structureLabel: string;
+  top: number;
+  bottom: number;
+  midpoint: number;
+  proximalLine: number;
+  distalLine: number;
+  status: 'FRESH' | 'TESTED' | 'PARTIALLY_MITIGATED' | 'MITIGATED' | 'INVALIDATED';
+  touchCount: number;
+  deepestPenetrationPct: number;
+  impulseStrength: number;
+  relativeVolume: number;
+  baseCandleCount: number;
+  formedAtTimestamp: string;
+  lastTestedTimestamp?: string;
+  overlapsIctOrderBlock: boolean;
+  ictOrderBlockId?: string;
+  invalidationCondition: string;
+  description: string;
+}
+
+export interface TechnicalConfluenceFactor {
+  dimension: string;
+  indicator: string;
+  description: string;
+  weight: number;
+  sourceTimeframe: string;
+}
+
+export interface TechnicalConfluence {
+  confluenceState: 'BULLISH_ALIGNMENT' | 'BEARISH_ALIGNMENT' | 'MIXED_EVIDENCE' | 'NO_CLEAR_SETUP' | 'INSUFFICIENT_DATA';
+  primaryBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  confluenceScore: number;
+  netWeightScore: number;
+  bullishWeight: number;
+  bearishWeight: number;
+  bullishFactors: TechnicalConfluenceFactor[];
+  bearishFactors: TechnicalConfluenceFactor[];
+  neutralFactors: any[];
+  activeBiases: Record<string, string>;
+  deduplicationsApplied: string[];
+  timeframe: string;
+  evaluatedPrice: number;
+  invalidationSummary: string;
+  dataQuality: string;
+  timestamp: string;
 }

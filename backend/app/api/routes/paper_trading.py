@@ -157,10 +157,88 @@ async def open_simulated_trade(
     # Sanitize client marketFeatures: Strip client-forged live/replay override flags
     raw_market_features = payload.get("marketFeatures", {}) or {}
     market_features = {k: v for k, v in raw_market_features.items() if k not in ("allowAfterHoursSimulation", "dataStatus", "feedStatus", "isReplay")}
-    # Server-verified market session and data feed
-    from app.data.quality_validator import FeedStatus
-    market_features["isMarketOpen"] = MarketCalendar.is_market_open()
-    market_features["dataStatus"] = FeedStatus.VERIFIED_LIVE if MarketCalendar.is_market_open() else FeedStatus.MARKET_CLOSED
+    
+    # Server-verified market session and data feed provenance (P0 Safety & Data Truth)
+    from app.data.quality_validator import DataQualityEngine, FeedStatus
+    from app.data.providers.factory import get_market_data_provider
+
+    is_market_open = MarketCalendar.is_market_open()
+    market_features["isMarketOpen"] = is_market_open
+
+    if not is_market_open:
+        market_features["dataStatus"] = FeedStatus.MARKET_CLOSED
+        market_features["feedStatus"] = FeedStatus.MARKET_CLOSED
+        market_features["isTradeQualified"] = False
+    else:
+        provider = get_market_data_provider()
+        prov_name = str(provider.get_provider_name() if hasattr(provider, "get_provider_name") else getattr(provider, "name", "")).lower()
+        is_authenticated = bool(getattr(provider, "is_authenticated", False))
+
+        if prov_name in ("mock", "synthetic") or getattr(provider, "is_mock", False):
+            market_features["dataStatus"] = FeedStatus.SYNTHETIC
+            market_features["feedStatus"] = FeedStatus.SYNTHETIC
+            market_features["isTradeQualified"] = False
+            market_features["provider"] = prov_name
+        elif not is_authenticated:
+            market_features["dataStatus"] = FeedStatus.DATA_OFFLINE
+            market_features["feedStatus"] = FeedStatus.DATA_OFFLINE
+            market_features["isTradeQualified"] = False
+            market_features["provider"] = prov_name
+        else:
+            quote_sym = contract_symbol or instrument
+            live_quote = None
+            try:
+                live_quote = await provider.get_quote(quote_sym)
+            except Exception as e:
+                logger.warning(f"[PaperTradingRoute] Failed to fetch live quote for {quote_sym}: {e}")
+
+            if not live_quote or not isinstance(live_quote, dict):
+                market_features["dataStatus"] = FeedStatus.DATA_UNAVAILABLE
+                market_features["feedStatus"] = FeedStatus.DATA_UNAVAILABLE
+                market_features["isTradeQualified"] = False
+                market_features["provider"] = prov_name
+            else:
+                # Symbol match verification
+                ret_sym = str(live_quote.get("symbol") or live_quote.get("instrument") or quote_sym).strip().upper()
+                req_sym_clean = str(quote_sym).strip().upper()
+                req_inst_clean = str(instrument).strip().upper()
+                is_symbol_matched = (
+                    req_sym_clean == ret_sym
+                    or req_sym_clean in ret_sym
+                    or ret_sym in req_sym_clean
+                    or req_inst_clean in ret_sym
+                )
+                if not is_symbol_matched:
+                    market_features["dataStatus"] = FeedStatus.ANOMALOUS
+                    market_features["feedStatus"] = FeedStatus.ANOMALOUS
+                    market_features["isTradeQualified"] = False
+                    market_features["reason"] = f"QUOTE_SYMBOL_MISMATCH: requested '{req_sym_clean}' but provider returned '{ret_sym}'"
+
+                # Quote freshness check (<= 15 seconds)
+                q_age = live_quote.get("quoteAgeSeconds") or live_quote.get("ageSeconds")
+                if q_age is not None and float(q_age) > 15.0:
+                    market_features["dataStatus"] = FeedStatus.STALE_TICK
+                    market_features["feedStatus"] = FeedStatus.STALE_TICK
+                    market_features["isTradeQualified"] = False
+
+                # LTP positive check
+                q_ltp = float(live_quote.get("ltp") or live_quote.get("price") or 0.0)
+                if q_ltp <= 0.0:
+                    market_features["dataStatus"] = FeedStatus.ANOMALOUS
+                    market_features["feedStatus"] = FeedStatus.ANOMALOUS
+                    market_features["isTradeQualified"] = False
+
+                validation = DataQualityEngine.validate_quote(quote_sym, live_quote)
+                rep = validation.get("dataQualityReport", {})
+                feed_st = rep.get("feedStatus", FeedStatus.DATA_UNAVAILABLE)
+                is_qual = rep.get("isTradeQualified", False)
+                if market_features.get("feedStatus") not in (FeedStatus.ANOMALOUS, FeedStatus.STALE_TICK):
+                    market_features["dataStatus"] = feed_st
+                    market_features["feedStatus"] = feed_st
+                    market_features["isTradeQualified"] = is_qual
+                market_features["dataQualityScore"] = rep.get("dataQualityScore", 0)
+                market_features["quoteTimestamp"] = live_quote.get("timestamp") or live_quote.get("originalQuoteTimestamp")
+                market_features["provider"] = live_quote.get("provider") or prov_name
 
     result = paper_engine.open_position(
         instrument=instrument,
@@ -186,6 +264,8 @@ async def open_simulated_trade(
         allow_hedging=allow_hedging,
         multi_leg_strategy=multi_leg_strategy,
     )
+    if result.get("reason") == "IDEMPOTENT_PAYLOAD_MISMATCH" or result.get("code") == "IDEMPOTENT_PAYLOAD_MISMATCH":
+        raise HTTPException(status_code=409, detail=result)
     return result
 
 
@@ -257,12 +337,16 @@ async def close_simulated_trade(
 
     exit_price = float(payload.get("exitPrice", 0.0))
     exit_reason = payload.get("exitReason", "Manually Closed")
+    request_id = payload.get("requestId")
 
     result = paper_engine.close_position(
         position_id=position_id,
         exit_price=exit_price,
         exit_reason=exit_reason,
+        request_id=request_id,
     )
+    if result.get("reason") == "IDEMPOTENT_PAYLOAD_MISMATCH" or result.get("code") == "IDEMPOTENT_PAYLOAD_MISMATCH":
+        raise HTTPException(status_code=409, detail=result)
     return result
 
 
@@ -281,14 +365,31 @@ async def partial_exit_simulated_trade(
     exit_lots = int(payload.get("exitLots", 1))
     exit_price = float(payload.get("exitPrice", 0.0))
     exit_label = payload.get("exitLabel", "Target 1 Hit (50% Partial)")
+    request_id = payload.get("requestId")
 
     result = paper_engine.execute_partial_exit(
         position_id=position_id,
         exit_lots=exit_lots,
         exit_price=exit_price,
         exit_label=exit_label,
+        request_id=request_id,
     )
+    if result.get("reason") == "IDEMPOTENT_PAYLOAD_MISMATCH" or result.get("code") == "IDEMPOTENT_PAYLOAD_MISMATCH":
+        raise HTTPException(status_code=409, detail=result)
     return result
+
+
+@router.get("/reconcile/{request_id}")
+async def reconcile_paper_request(
+    request_id: str,
+    auth: str = Depends(verify_operator_authorization),
+):
+    """
+    Authoritative request reconciliation for UNKNOWN_OUTCOME or network timeouts.
+    Searches open positions, closed trades, and partial exits for the given request_id.
+    """
+    res = paper_engine.reconcile_request_id(request_id)
+    return res
 
 
 @router.post("/update-live")
@@ -550,6 +651,79 @@ async def process_shadow_forward_tick(
         feed_status=payload.get("feed_status") or payload.get("feedStatus", "VERIFIED_LIVE"),
         atr=payload.get("atr"),
     )
+
+
+# -----------------------------------------------------------------
+# Auto Paper Trading Admission & Emergency Stop Endpoints
+# -----------------------------------------------------------------
+
+@router.get("/auto-execution/status")
+async def get_auto_execution_status():
+    """
+    Returns live operator telemetry for automated paper trading:
+    - Status: ON / OFF / BLOCKED
+    - Emergency Stop status
+    - Last evaluation time & Policy A decisions
+    - Open positions & realized net P&L
+    """
+    from app.options.paper_trading.auto_execution_manager import auto_paper_manager
+    return {
+        "status": "SUCCESS",
+        "timestamp": MarketCalendar.format_ist_timestamp(),
+        **auto_paper_manager.get_status(),
+    }
+
+
+@router.post("/auto-execution/toggle")
+async def toggle_auto_execution(
+    enabled: Optional[bool] = Query(None),
+    payload: Optional[Dict[str, Any]] = Body(None),
+    auth: str = Depends(verify_operator_authorization),
+):
+    """
+    Operator switch to enable or disable automatic paper trade admission.
+    """
+    from app.options.paper_trading.auto_execution_manager import auto_paper_manager
+    is_on = enabled
+    if is_on is None and payload:
+        is_on = payload.get("enabled")
+    if is_on is None:
+        is_on = not auto_paper_manager.is_enabled
+
+    if is_on:
+        result = auto_paper_manager.enable()
+    else:
+        result = auto_paper_manager.disable()
+
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result)
+    return result
+
+
+@router.post("/auto-execution/emergency-stop")
+async def trigger_auto_emergency_stop(
+    payload: Optional[Dict[str, Any]] = Body(None),
+    auth: str = Depends(verify_operator_authorization),
+):
+    """
+    Emergency AUTO PAPER STOP switch.
+    Immediately halts new automated paper entries while keeping protective exits active.
+    """
+    from app.options.paper_trading.auto_execution_manager import auto_paper_manager
+    reason = (payload or {}).get("reason") or "Operator manual emergency stop"
+    return auto_paper_manager.emergency_stop(reason)
+
+
+@router.post("/auto-execution/reset-emergency-stop")
+async def reset_auto_emergency_stop(
+    auth: str = Depends(verify_operator_authorization),
+):
+    """
+    Resets emergency stop. Auto paper trading remains OFF until explicitly enabled.
+    """
+    from app.options.paper_trading.auto_execution_manager import auto_paper_manager
+    return auto_paper_manager.reset_emergency_stop()
+
 
 
 

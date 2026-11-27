@@ -100,6 +100,26 @@ def test_server_authorized_hedging_bypassing_prohibited(tmp_path, monkeypatch):
     isolated_engine.reset_account(initial_capital=200000.0)
     monkeypatch.setattr(pt_route, "paper_engine", isolated_engine)
 
+    class _MockLiveProvider:
+        is_authenticated = True
+        def get_provider_name(self):
+            return "angelone"
+        async def get_quote(self, sym):
+            return {
+                "symbol": sym,
+                "ltp": 120.0,
+                "currentPrice": 120.0,
+                "openPrice": 120.0,
+                "dayHigh": 125.0,
+                "dayLow": 115.0,
+                "previousClose": 120.0,
+                "timestamp": MarketCalendar.format_ist_timestamp(),
+                "dataStatus": "VERIFIED_LIVE",
+                "feedStatus": "VERIFIED_LIVE",
+                "provider": "angelone",
+            }
+    monkeypatch.setattr("app.data.providers.factory.get_market_data_provider", lambda: _MockLiveProvider())
+
     client = TestClient(app)
     auth_header = {"Authorization": f"Bearer {getattr(settings, 'OPERATOR_SECRET_KEY', '') or 'aivolve-internal-operator'}"}
 

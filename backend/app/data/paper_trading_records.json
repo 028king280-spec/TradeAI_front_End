@@ -1,9 +1,172 @@
 {
-  "balance": 126780.0,
+  "balance": 123150.0,
   "startingBalance": 100000.0,
   "openPositions": [],
   "pendingOrders": [],
   "closedTrades": [
+    {
+      "id": "PT-E6A01FD5",
+      "instrument": "BANK NIFTY",
+      "contractSymbol": "BANKNIFTY29DEC2663500PE",
+      "instrumentToken": "49500",
+      "exchange": "NFO",
+      "signalId": "sig_test_banknifty_101",
+      "requestId": "auto_req_sig_test_banknifty_101_BANKNIFTY29DEC2663500PE",
+      "allowHedging": false,
+      "multiLegStrategy": null,
+      "bias": "PE",
+      "positionType": "BUY",
+      "strike": 63500.0,
+      "expiry": "29DEC2026",
+      "lots": 1,
+      "initialLots": 1,
+      "remainingLots": 1,
+      "lotSize": 30,
+      "quantity": 30,
+      "remainingQuantity": 30,
+      "entryPremium": 1293.0,
+      "currentPremium": 1172.0,
+      "lastQuoteTimestamp": "26 Nov 2026, 10:55 PM IST",
+      "lastDataStatus": "VERIFIED_LIVE",
+      "stopLoss": 1259.4,
+      "initialStopLoss": 1259.4,
+      "target1": 1679.5,
+      "target2": 2002.4,
+      "target3": 2390.0,
+      "strategy": "Policy A Institutional Production Engine",
+      "ictSetup": "Policy A Scheduled Auto Paper Entry (BANK NIFTY)",
+      "marginUsed": 38790.0,
+      "status": "EOD_SQUARE_OFF",
+      "entryTimestamp": "26 Nov 2026, 09:30 AM IST",
+      "mfePts": 0.0,
+      "mfeRupees": 0.0,
+      "maePts": 121.0,
+      "maeRupees": -3630.0,
+      "highestObservedPremium": 1293.0,
+      "lowestObservedPremium": 1172.0,
+      "partialExits": [],
+      "marketFeaturesAtEntry": {
+        "isMarketOpen": true,
+        "dataStatus": "VERIFIED_LIVE",
+        "feedStatus": "VERIFIED_LIVE",
+        "isTradeQualified": true,
+        "isAutomatedScheduledEntry": true
+      },
+      "greeks": null,
+      "underlyingSpot": null,
+      "rupeeDelta": null,
+      "rupeeGamma": null,
+      "dailyTheta": null,
+      "rupeeVega": null,
+      "greeksSizing": null,
+      "payloadFingerprint": "2de02196e9ab1e4e17f605fd760fd2bec7d288e27190a05a3e52905db15ec468",
+      "unrealizedGrossPnl": -3630.0,
+      "shadowPolicyG": {
+        "positionId": "PT-E6A01FD5",
+        "contractSymbol": "BANKNIFTY29DEC2663500PE",
+        "entryPremium": 1293.0,
+        "currentPremium": 1172.0,
+        "mfePts": 0.0,
+        "maePts": 121.0,
+        "activeStopLoss": 1259.4,
+        "activePolicyStatus": "OPEN",
+        "shadowPolicy": "HYBRID_G",
+        "shadowTier": "Tier 0 (Initial Stop)",
+        "shadowProtectiveStop": 1259.4,
+        "hypotheticalExitTriggered": true,
+        "hypotheticalFillPrice": 1258.4,
+        "hypotheticalExitReason": "Policy G Tier 0 (Initial Stop) Triggered @ ₹1259.4",
+        "hypotheticalNetPnl": -1184.35,
+        "retainedMfePercent": 0.0,
+        "prematureExit": true,
+        "observationOnly": true,
+        "timestamp": "26 Nov 2026, 10:55 PM IST",
+        "quoteStatus": "VERIFIED_LIVE"
+      },
+      "exitPremium": 1172.0,
+      "weightedExitPremium": 1172.0,
+      "grossPnl": -3630.0,
+      "netPnl": -3772.23,
+      "totalCosts": 142.23,
+      "exitReason": "EOD Square-Off (15:10 IST Theta Protection)",
+      "exitTimestamp": "26 Nov 2026, 10:55 PM IST",
+      "ledgerCleanupTimestamp": "26 Nov 2026, 10:55 PM IST",
+      "lastVerifiedQuoteTimestamp": "26 Nov 2026, 10:55 PM IST",
+      "marketSessionClose": "15:30:00 IST",
+      "isPostMarketCleanup": true,
+      "fillTimestamp": "26 Nov 2026, 10:55 PM IST",
+      "aiEvaluation": {
+        "tradeId": "PT-E6A01FD5",
+        "contract": "BANKNIFTY29DEC2663500PE",
+        "netPnl": -3772.23,
+        "grade": "F",
+        "verdict": "DISQUALIFIED DISCIPLINE FAILURE",
+        "scorePercent": 33.3,
+        "passedFactorsCount": 3,
+        "totalFactorsCount": 9,
+        "questions": [
+          {
+            "id": "Q1",
+            "question": "Was market direction correct?",
+            "passed": false,
+            "details": "No / Counter-trend. Market moved immediately against PE position with 121.0 pts MAE (0.0 MFE)."
+          },
+          {
+            "id": "Q2",
+            "question": "Was entry correct (Discount vs Premium)?",
+            "passed": false,
+            "details": "Unrecorded / Unknown: Dealing range regime was not captured in marketFeaturesAtEntry."
+          },
+          {
+            "id": "Q3",
+            "question": "Was ICT/SMC confirmation present?",
+            "passed": false,
+            "details": "Unconfirmed / Early entry. No confirmed BOS/CHoCH/MSS flag recorded in entry features."
+          },
+          {
+            "id": "Q4",
+            "question": "Was liquidity correctly identified?",
+            "passed": false,
+            "details": "Ambiguous liquidity pool. No sweepReclaim or liquiditySweep flag verified in entry features."
+          },
+          {
+            "id": "Q5",
+            "question": "Was FVG valid (50% CE)?",
+            "passed": false,
+            "details": "Unverified. No fvgRetest or FVG Consequent Encroachment confirmed in entry features."
+          },
+          {
+            "id": "Q6",
+            "question": "Was stop-loss placement reasonable?",
+            "passed": true,
+            "details": "Reasonable. Stop-loss placed at ₹1259.4 (33.6 pts risk), anchored to protected swing pivot."
+          },
+          {
+            "id": "Q7",
+            "question": "Was target realistic?",
+            "passed": true,
+            "details": "Realistic. Target 1 at ₹1679.5 provided 1:11.5 R:R anchored to nearest resting liquidity."
+          },
+          {
+            "id": "Q8",
+            "question": "Was market condition suitable?",
+            "passed": false,
+            "details": "Unrecorded / Unknown: Market regime condition was not captured in marketFeaturesAtEntry."
+          },
+          {
+            "id": "Q9",
+            "question": "Did theta, IV or spread affect result?",
+            "passed": true,
+            "details": "Friction quantified: Transaction charges ₹142.23. Holding duration and spread accounted for."
+          }
+        ],
+        "keyTakeaways": [
+          "Avoid initiating directional option buying during sideways equilibrium.",
+          "Never buy Calls in Premium or Puts in Discount."
+        ],
+        "mfeMaeSummary": "Peak MFE: +0.0 pts | Max MAE: -121.0 pts"
+      }
+    },
     {
       "id": "PT-8E78B1DB",
       "instrument": "NIFTY 50",
@@ -2863,11 +3026,38 @@
       }
     }
   ],
-  "totalRealizedGrossPnl": 26780.0,
-  "totalRealizedNetPnl": 24505.54,
-  "totalTradingCosts": 2274.46,
+  "totalRealizedGrossPnl": 23150.0,
+  "totalRealizedNetPnl": 20733.31,
+  "totalTradingCosts": 2416.69,
   "winCount": 9,
-  "lossCount": 14,
-  "stateVersion": 8667,
-  "lastUpdated": "20 Nov 2026, 03:53 PM IST"
+  "lossCount": 15,
+  "stateVersion": 8671,
+  "lastUpdated": "26 Nov 2026, 10:55 PM IST",
+  "requestFingerprints": {
+    "auto_req_sig_test_banknifty_101_BANKNIFTY29DEC2663500PE": "2de02196e9ab1e4e17f605fd760fd2bec7d288e27190a05a3e52905db15ec468"
+  },
+  "shadowEvaluations": {
+    "PT-E6A01FD5": {
+      "positionId": "PT-E6A01FD5",
+      "contractSymbol": "BANKNIFTY29DEC2663500PE",
+      "entryPremium": 1293.0,
+      "currentPremium": 1172.0,
+      "mfePts": 0.0,
+      "maePts": 121.0,
+      "activeStopLoss": 1259.4,
+      "activePolicyStatus": "OPEN",
+      "shadowPolicy": "HYBRID_G",
+      "shadowTier": "Tier 0 (Initial Stop)",
+      "shadowProtectiveStop": 1259.4,
+      "hypotheticalExitTriggered": true,
+      "hypotheticalFillPrice": 1258.4,
+      "hypotheticalExitReason": "Policy G Tier 0 (Initial Stop) Triggered @ ₹1259.4",
+      "hypotheticalNetPnl": -1184.35,
+      "retainedMfePercent": 0.0,
+      "prematureExit": true,
+      "observationOnly": true,
+      "timestamp": "26 Nov 2026, 10:55 PM IST",
+      "quoteStatus": "VERIFIED_LIVE"
+    }
+  }
 }

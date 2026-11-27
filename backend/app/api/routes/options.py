@@ -115,58 +115,94 @@ async def get_options_overview():
             })
 
     # Overall Sentiment based on NIFTY benchmark
-    n_val = nifty_quote.get("currentValue", 24852.40) if nifty_quote else 24852.40
-    n_chg = nifty_quote.get("change", 120.0) if nifty_quote else 120.0
-    sentiment = evaluate_options_market_sentiment(
-        symbol="NIFTY 50",
-        current_price=n_val,
-        vwap=n_val - 25.0,
-        ema_20=n_val - 35.0,
-        ema_50=n_val - 60.0,
-        rsi_14=61.2,
-        pcr_oi=1.18,
-        total_ce_chg_oi=180000,
-        total_pe_chg_oi=240000,
-        vix_value=vix_val,
-        day_high=n_val + 40.0,
-        day_low=n_val - 120.0
-    )
+    has_valid_nifty = bool(nifty_quote and float(nifty_quote.get("currentValue", 0.0)) > 0)
+    is_mock_provider = (prov_name == "mock")
 
-    # Next-Session Engine Analysis for Benchmark with Live Angel One Option Chain Quotes
-    from app.data.instrument_master import get_instrument_master
-    master = get_instrument_master()
-    step = 50.0
-    atm_k = round(n_val / step) * step
-    ladder = master.get_option_chain_contracts("NIFTY 50", atm_k, step, num_strikes=7)
-    tokens = []
-    for pair in ladder:
-        if pair.get("ce_contract"):
-            tokens.append(str(pair["ce_contract"]["token"]))
-        if pair.get("pe_contract"):
-            tokens.append(str(pair["pe_contract"]["token"]))
+    if has_valid_nifty:
+        n_val = float(nifty_quote["currentValue"])
+        n_chg = float(nifty_quote.get("change", 0.0))
+        day_high_val = float(nifty_quote.get("dayHigh", n_val + 40.0))
+        day_low_val = float(nifty_quote.get("dayLow", n_val - 120.0))
+    elif is_mock_provider:
+        n_val = 24852.40
+        n_chg = 120.0
+        day_high_val = n_val + 40.0
+        day_low_val = n_val - 120.0
+    else:
+        n_val = 0.0
+        n_chg = 0.0
+        day_high_val = 0.0
+        day_low_val = 0.0
 
-    real_quotes_map = {}
-    if tokens and hasattr(provider, "get_batch_quotes"):
-        try:
-            real_quotes_map = await provider.get_batch_quotes("NFO", tokens)
-        except Exception as e:
-            logger.warning(f"Failed to fetch batch quotes for overview chain: {e}")
+    if n_val > 0:
+        sentiment = evaluate_options_market_sentiment(
+            symbol="NIFTY 50",
+            current_price=n_val,
+            vwap=n_val - 25.0,
+            ema_20=n_val - 35.0,
+            ema_50=n_val - 60.0,
+            rsi_14=61.2,
+            pcr_oi=1.18,
+            total_ce_chg_oi=180000,
+            total_pe_chg_oi=240000,
+            vix_value=vix_val,
+            day_high=day_high_val,
+            day_low=day_low_val
+        )
 
-    chain_sample = generate_index_option_chain("NIFTY 50", n_val, n_chg, real_quotes_map=real_quotes_map, filter_mode="ATM")
-    next_session_rec = evaluate_next_session_recommendation(
-        symbol="NIFTY 50",
-        underlying_ltp=n_val,
-        sentiment=sentiment["overallSentiment"],
-        sentiment_score=sentiment["sentimentScore"],
-        strikes_data=chain_sample["strikes"],
-        real_quotes_map=real_quotes_map,
-        atr_14=120.0,
-        daily_high=n_val + 50.0,
-        daily_low=n_val - 120.0,
-        daily_close=n_val - n_chg,
-        daily_open=n_val - 90.0,
-        vix_value=vix_val
-    )
+        # Next-Session Engine Analysis for Benchmark with Live Angel One Option Chain Quotes
+        from app.data.instrument_master import get_instrument_master
+        master = get_instrument_master()
+        step = 50.0
+        atm_k = round(n_val / step) * step
+        ladder = master.get_option_chain_contracts("NIFTY 50", atm_k, step, num_strikes=7)
+        tokens = []
+        for pair in ladder:
+            if pair.get("ce_contract"):
+                tokens.append(str(pair["ce_contract"]["token"]))
+            if pair.get("pe_contract"):
+                tokens.append(str(pair["pe_contract"]["token"]))
+
+        real_quotes_map = {}
+        if tokens and hasattr(provider, "get_batch_quotes"):
+            try:
+                real_quotes_map = await provider.get_batch_quotes("NFO", tokens)
+            except Exception as e:
+                logger.warning(f"Failed to fetch batch quotes for overview chain: {e}")
+
+        chain_sample = generate_index_option_chain("NIFTY 50", n_val, n_chg, real_quotes_map=real_quotes_map, filter_mode="ATM")
+        next_session_rec = evaluate_next_session_recommendation(
+            symbol="NIFTY 50",
+            underlying_ltp=n_val,
+            sentiment=sentiment["overallSentiment"],
+            sentiment_score=sentiment["sentimentScore"],
+            strikes_data=chain_sample["strikes"],
+            real_quotes_map=real_quotes_map,
+            atr_14=120.0,
+            daily_high=n_val + 50.0,
+            daily_low=n_val - 120.0,
+            daily_close=n_val - n_chg,
+            daily_open=n_val - 90.0,
+            vix_value=vix_val
+        )
+    else:
+        sentiment = {
+            "symbol": "NIFTY 50",
+            "overallSentiment": "NEUTRAL",
+            "sentimentScore": 50,
+            "supportingFactors": [],
+            "conflictingFactors": ["Live benchmark data unavailable from connected provider."],
+            "dataStatus": "DATA_UNAVAILABLE",
+        }
+        next_session_rec = {
+            "symbol": "NIFTY 50",
+            "recommendation": "NO_TRADE",
+            "confidence": 0,
+            "openingOutlook": "UNKNOWN",
+            "safetyStatus": "NO_TRADE_SAFETY_LOCK",
+            "rationale": "Live market quotes unavailable for benchmark analysis.",
+            "dataStatus": "DATA_UNAVAILABLE",
+        }
 
     if not formatted_cards:
         overall_overview_status = "MOCK" if provider.get_provider_name() == "mock" else "DATA_UNAVAILABLE"
@@ -359,6 +395,17 @@ async def get_index_candles(
     prov_name = provider.get_provider_name()
     df_attrs = df.attrs if (df is not None and hasattr(df, "attrs")) else {}
     is_mock_feed = (prov_name == "mock") or bool(df_attrs.get("is_mock") or df_attrs.get("is_synthetic"))
+    # Advanced Technical Overlays (Fibonacci, Supply & Demand, Patterns, Confluence)
+    from app.quant.fibonacci import FibonacciEngine
+    from app.quant.supply_demand import SupplyDemandEngine
+    from app.quant.patterns import AdvancedPatternEngine
+    from app.quant.technical_confluence import TechnicalConfluenceEngine
+
+    processed["fibonacciOverlay"] = FibonacciEngine._empty_response("DATA_UNAVAILABLE", "No candle data available.")
+    processed["supplyDemandOverlay"] = []
+    processed["patternsOverlay"] = []
+    processed["confluenceOverlay"] = TechnicalConfluenceEngine._empty_confluence("DATA_UNAVAILABLE", "No candle data available.")
+
     try:
         from app.options.smc_engine import SmartMoneyEngine
         from app.options.multi_timeframe_engine import filter_completed_candles
@@ -376,6 +423,37 @@ async def get_index_candles(
                 "advancedIct": smc_data.get("advancedIct", {}),
                 "incompleteCandlesExcluded": smc_data.get("incompleteCandlesExcluded", 0),
             }
+
+            # Advanced Technical Overlays (Fibonacci, Supply & Demand, Patterns, Confluence)
+            from app.quant.fibonacci import FibonacciEngine
+            from app.quant.supply_demand import SupplyDemandEngine
+            from app.quant.patterns import AdvancedPatternEngine
+            from app.quant.technical_confluence import TechnicalConfluenceEngine
+
+            fib_data = FibonacciEngine.calculate_retracement(closed_df, current_price=current_spot, timeframe=timeframe)
+            processed["fibonacciOverlay"] = fib_data
+
+            sd_zones = SupplyDemandEngine.detect_zones(
+                closed_df,
+                current_price=current_spot,
+                timeframe=timeframe,
+                ict_order_blocks=smc_data.get("orderBlocks", [])
+            )
+            processed["supplyDemandOverlay"] = sd_zones
+
+            adv_patterns = AdvancedPatternEngine.detect_patterns(closed_df, symbol=clean, timeframe=timeframe)
+            processed["patternsOverlay"] = adv_patterns
+
+            confluence = TechnicalConfluenceEngine.evaluate_confluence(
+                candles_df=closed_df,
+                current_price=current_spot,
+                fibonacci_data=fib_data,
+                patterns_data=adv_patterns,
+                supply_demand_zones=sd_zones,
+                smc_data=smc_data,
+                timeframe=timeframe,
+            )
+            processed["confluenceOverlay"] = confluence
     except Exception as e:
         logger.debug(f"Error computing smcOverlay: {e}")
 
@@ -477,6 +555,21 @@ async def get_index_full_analysis(index_symbol: str, session: AsyncSession = Dep
         atr_14=atr
     )
 
+    # Filter strictly completed bars before outlook, pattern recognition, and SMC analysis
+    from app.options.multi_timeframe_engine import filter_completed_candles
+    closed_15m = filter_completed_candles(candles_df, timeframe="15m")
+
+    # Dynamic RSI-14 calculation from completed candle close series (replaces hardcoded placeholder)
+    dynamic_rsi = 50.0
+    if closed_15m is not None and len(closed_15m) >= 15:
+        try:
+            from app.quant.indicators import TechnicalIndicators
+            close_series = pd.to_numeric(closed_15m["close"], errors="coerce").dropna()
+            if len(close_series) >= 15:
+                dynamic_rsi = float(TechnicalIndicators.calculate_rsi(close_series, 14).iloc[-1])
+        except Exception as e:
+            logger.debug(f"Dynamic RSI computation notice: {e}")
+
     # Sentiment
     sentiment = evaluate_options_market_sentiment(
         symbol=clean,
@@ -484,7 +577,7 @@ async def get_index_full_analysis(index_symbol: str, session: AsyncSession = Dep
         vwap=vwap,
         ema_20=ema20,
         ema_50=ema50,
-        rsi_14=58.5,
+        rsi_14=dynamic_rsi,
         pcr_oi=pcr_oi,
         total_ce_chg_oi=chain["oiAnalysis"]["totalCeChgOi"],
         total_pe_chg_oi=chain["oiAnalysis"]["totalPeChgOi"],
@@ -492,15 +585,11 @@ async def get_index_full_analysis(index_symbol: str, session: AsyncSession = Dep
         day_low=d_low
     )
 
-    # Filter strictly completed bars before outlook, pattern recognition, and SMC analysis
-    from app.options.multi_timeframe_engine import filter_completed_candles
-    closed_15m = filter_completed_candles(candles_df, timeframe="15m")
-
     # Outlook (Today & Next Session with SMC Integration)
     today_outlook = calculate_session_outlook(clean, ltp, d_high, d_low, d_close, d_open, atr, mode="TODAY", candles_df=closed_15m)
     next_outlook = calculate_session_outlook(clean, ltp, d_high, d_low, d_close, d_open, atr, mode="NEXT_SESSION", candles_df=closed_15m)
 
-    # Patterns (including SMC Sweeps, FVGs, and Order Blocks)
+    # Patterns (including SMC Sweeps, FVGs, Order Blocks, and Geometric Patterns)
     patterns = detect_candlestick_and_chart_patterns(closed_15m, "15m")
 
     # Smart Money Concepts (SMC) Engine
@@ -511,6 +600,41 @@ async def get_index_full_analysis(index_symbol: str, session: AsyncSession = Dep
         daily_high=d_high,
         daily_low=d_low,
         atr_14=atr,
+        timeframe="15m",
+    )
+
+    # Advanced Quantitative Technical Intelligence (Fibonacci, Supply & Demand, Confluence)
+    from app.quant.fibonacci import FibonacciEngine
+    from app.quant.supply_demand import SupplyDemandEngine
+    from app.quant.patterns import AdvancedPatternEngine
+    from app.quant.technical_confluence import TechnicalConfluenceEngine
+
+    fibonacci_analysis = FibonacciEngine.calculate_retracement(
+        closed_15m,
+        current_price=ltp,
+        timeframe="15m",
+    )
+    supply_demand_zones = SupplyDemandEngine.detect_zones(
+        closed_15m,
+        current_price=ltp,
+        timeframe="15m",
+        ict_order_blocks=smc_analysis.get("orderBlocks", [])
+    )
+    technical_confluence = TechnicalConfluenceEngine.evaluate_confluence(
+        candles_df=closed_15m,
+        current_price=ltp,
+        fibonacci_data=fibonacci_analysis,
+        patterns_data=patterns,
+        supply_demand_zones=supply_demand_zones,
+        smc_data=smc_analysis,
+        technical_indicators={
+            "vwap": {"currentValue": vwap},
+            "ema20": {"currentValue": ema20},
+            "ema50": {"currentValue": ema50},
+            "rsi": {"currentValue": dynamic_rsi},
+            "atr": {"currentValue": atr},
+        },
+        sr_levels=sr_ladder.get("levels", []),
         timeframe="15m",
     )
 
@@ -532,6 +656,7 @@ async def get_index_full_analysis(index_symbol: str, session: AsyncSession = Dep
     pipeline_res = await execute_production_signal_pipeline(
         symbol=clean,
         provider=provider,
+        session=session,
         custom_quote=quote,
         custom_timeframes={
             "1h": candles_1h,
@@ -671,6 +796,10 @@ async def get_index_full_analysis(index_symbol: str, session: AsyncSession = Dep
         "nextSessionOpeningOutlook": next_session_rec["openingOutlook"],
         "nextSessionRecommendation": next_session_rec,
         "patterns": patterns,
+        "fibonacci": fibonacci_analysis,
+        "supplyDemandZones": supply_demand_zones,
+        "advancedPatterns": [p for p in patterns if p.get("patternName") and not p.get("patternName", "").startswith("SMC:")],
+        "technicalConfluence": technical_confluence,
         "todayOptionsSetups": setups,
         "researchSetup": research_setup,
         "smcAnalysis": smc_analysis,
@@ -702,6 +831,32 @@ async def get_index_sentiment(index_symbol: str):
     return {
         "symbol": clean,
         "sentiment": analysis["sentiment"],
+        "provider": analysis["provider"],
+        "dataStatus": analysis["dataStatus"],
+        "dataTimestamp": analysis["dataTimestamp"],
+    }
+
+
+@router.get("/{index_symbol}/technical-confluence")
+async def get_index_technical_confluence(
+    index_symbol: str,
+    timeframe: str = Query("15m", description="Analysis timeframe: 5m, 15m, 1h, 1d")
+):
+    """
+    Returns isolated multi-factor technical confluence report for selected index:
+    Fibonacci retracement, Supply & Demand zones, Advanced Patterns, SMC and Indicator alignment.
+    Strictly read-only OBSERVATION_ONLY & PAPER_TRADING_ONLY.
+    """
+    clean = canonicalize_symbol(index_symbol)
+    analysis = await get_index_full_analysis(clean)
+    return {
+        "symbol": clean,
+        "timeframe": timeframe,
+        "technicalConfluence": analysis.get("technicalConfluence"),
+        "fibonacci": analysis.get("fibonacci"),
+        "supplyDemandZones": analysis.get("supplyDemandZones"),
+        "advancedPatterns": analysis.get("advancedPatterns"),
+        "smcAnalysis": analysis.get("smcAnalysis"),
         "provider": analysis["provider"],
         "dataStatus": analysis["dataStatus"],
         "dataTimestamp": analysis["dataTimestamp"],
@@ -900,7 +1055,35 @@ async def get_index_next_session_recommendation(
     quote = quality_audit["sanitizedQuote"]
     data_quality_report = quality_audit["dataQualityReport"]
 
-    chain = generate_index_option_chain(clean, ltp, chg, filter_mode="ATM")
+    # Option Chain & Real NFO Market Quotes
+    real_quotes_map = {}
+    if hasattr(provider, "get_batch_quotes"):
+        from app.data.instrument_master import get_instrument_master
+        master = get_instrument_master()
+        step = _option_strike_step(clean)
+        atm_k = round(ltp / step) * step
+        ladder = master.get_option_chain_contracts(clean, atm_k, step, num_strikes=7)
+        tokens = []
+        for pair in ladder:
+            if pair.get("ce_contract"):
+                tokens.append(str(pair["ce_contract"]["token"]))
+            if pair.get("pe_contract"):
+                tokens.append(str(pair["pe_contract"]["token"]))
+        if tokens:
+            real_quotes_map = await provider.get_batch_quotes(_option_quote_exchange(clean), tokens)
+
+    chain = generate_index_option_chain(clean, ltp, chg, real_quotes_map=real_quotes_map, filter_mode="ATM")
+
+    # Dynamic RSI-14 calculation from completed candles (replaces hardcoded placeholder)
+    dynamic_rsi = 50.0
+    if candles_df is not None and len(candles_df) >= 15:
+        try:
+            from app.quant.indicators import TechnicalIndicators
+            close_series = pd.to_numeric(candles_df["close"], errors="coerce").dropna()
+            if len(close_series) >= 15:
+                dynamic_rsi = float(TechnicalIndicators.calculate_rsi(close_series, 14).iloc[-1])
+        except Exception:
+            pass
 
     sentiment = evaluate_options_market_sentiment(
         symbol=clean,
@@ -908,7 +1091,7 @@ async def get_index_next_session_recommendation(
         vwap=vwap,
         ema_20=ema20,
         ema_50=ema50,
-        rsi_14=58.5,
+        rsi_14=dynamic_rsi,
         pcr_oi=chain["pcr"]["pcrOi"],
         total_ce_chg_oi=chain["oiAnalysis"]["totalCeChgOi"],
         total_pe_chg_oi=chain["oiAnalysis"]["totalPeChgOi"],
@@ -927,6 +1110,16 @@ async def get_index_next_session_recommendation(
     else:
         status_flag = str(feed_st or "DATA_UNAVAILABLE")
 
+    # Dynamic live VIX quote
+    vix_val = 13.5
+    try:
+        vix_quote = await provider.get_quote("INDIA VIX")
+        raw_vix = vix_quote.get("currentPrice") or vix_quote.get("ltp")
+        if raw_vix and float(raw_vix) > 0:
+            vix_val = float(raw_vix)
+    except Exception:
+        pass
+
     from app.options.market_state_engine import evaluate_index_market_state
     market_state = evaluate_index_market_state(
         symbol=clean,
@@ -939,7 +1132,7 @@ async def get_index_next_session_recommendation(
             "callWall": chain["oiAnalysis"]["callWall"],
             "putWall": chain["oiAnalysis"]["putWall"],
         },
-        vix_value=13.5,
+        vix_value=vix_val,
         is_live_data=(feed_st == FeedStatus.VERIFIED_LIVE)
     )
 
@@ -954,8 +1147,10 @@ async def get_index_next_session_recommendation(
         daily_low=d_low,
         daily_close=d_close,
         daily_open=d_open,
+        vix_value=vix_val,
         live_open_price=live_open_price,
-        market_state=market_state.get("marketState")
+        market_state=market_state.get("marketState"),
+        real_quotes_map=real_quotes_map,
     )
 
     rec["provider"] = prov_name

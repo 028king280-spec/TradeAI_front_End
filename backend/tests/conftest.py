@@ -42,6 +42,28 @@ enable_production_db_guard()
 
 
 @pytest.fixture(autouse=True)
+def configure_isolated_test_operator_token(monkeypatch):
+    """Ensures automated tests execute with an explicit isolated test operator token."""
+    from app.core.config import settings
+    if not settings.OPERATOR_SECRET_KEY:
+        monkeypatch.setattr(settings, "OPERATOR_SECRET_KEY", "aivolve-test-operator-isolated-token")
+
+
+@pytest.fixture
+def simulated_market_clock():
+    """Provides a deterministic 10:30 AM IST Wednesday trading session clock for off-hours testing."""
+    from unittest.mock import patch
+    from datetime import datetime, timezone, timedelta
+    from app.data.market_calendar import MarketCalendar
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    sim_dt = datetime(2026, 11, 25, 10, 30, 0, tzinfo=ist_tz)
+    with patch.object(MarketCalendar, "now_ist", return_value=sim_dt), \
+         patch.object(MarketCalendar, "now", return_value=sim_dt), \
+         patch.object(MarketCalendar, "format_ist_timestamp", return_value="25 Nov 2026, 10:30 AM IST"):
+        yield sim_dt
+
+
+@pytest.fixture(autouse=True)
 async def setup_test_db():
     """Initializes schema and baseline test records in isolated temporary database."""
     await init_db()
