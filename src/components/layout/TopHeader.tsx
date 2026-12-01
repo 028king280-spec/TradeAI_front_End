@@ -55,7 +55,7 @@ export function TopHeader({ onToggleMobile, mobileOpen }: { onToggleMobile: () =
     <div className={styles.headerActions}>
       <div className={styles.headerSearch} ref={searchRef}>
         <Search size={15}/>
-        <form onSubmit={event => { event.preventDefault(); if (query.trim()) { router.push(`/search?q=${encodeURIComponent(query.trim())}`); closeSearch(); } }}>
+        <form onSubmit={event => { event.preventDefault(); if (query.trim()) { router.push(`/stocks?q=${encodeURIComponent(query.trim())}`); closeSearch(); } }}>
           <input ref={inputRef} id="global-search-input" aria-label="Search workspace and stocks" aria-controls={open && query.trim() ? 'workspace-search-results' : undefined} autoComplete="off" placeholder="Search stocks or pages…" value={query} onFocus={() => setOpen(true)} onChange={event => { setQuery(event.target.value); setStocks([]); setOpen(true); }}/>
         </form>
         <kbd>⌘ K</kbd>
@@ -66,7 +66,7 @@ export function TopHeader({ onToggleMobile, mobileOpen }: { onToggleMobile: () =
           {stocks.map(stock => <Link key={stock.symbol} href={`/stocks/${encodeURIComponent(stock.symbol)}`} onClick={closeSearch}><span><b>{stock.symbol}</b><small>{stock.companyName} · {stock.exchange}</small></span><ArrowUpRight size={13}/></Link>)}
           {searching && <p role="status">Searching…</p>}
           {!searching && !stocks.length && <p>No matching stocks</p>}
-          <Link href={`/search?q=${encodeURIComponent(query.trim())}`} onClick={closeSearch}>View all stock results <ArrowUpRight size={13}/></Link>
+          <Link href={`/stocks?q=${encodeURIComponent(query.trim())}`} onClick={closeSearch}>View all stock results <ArrowUpRight size={13}/></Link>
           <button onClick={closeSearch} aria-label="Close search"><X size={13}/> Close</button>
         </div>}
       </div>

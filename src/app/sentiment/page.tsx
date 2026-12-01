@@ -6,20 +6,20 @@ import { optionsService } from '@/services/optionsService';
 import { OptionsMarketSentiment } from '@/types/options';
 import { MarketSentimentPanel } from '@/components/trading/MarketSentimentPanel';
 import { MarketSentimentRadar } from '@/components/trading/GodsEyeObserver';
-import { StockSentimentCalculator } from '@/components/trading/StockSentimentCalculator';
-import { Top10NewsScanner } from '@/components/trading/Top10NewsScanner';
-import { RefreshCw, ShieldCheck, Activity, Layers, Sparkles, Flame } from 'lucide-react';
+import Link from 'next/link';
+import { RefreshCw, ShieldCheck, Activity, Layers } from 'lucide-react';
 
 export default function MarketSentimentPage() {
   const [symbol, setSymbol] = useState<string>('NIFTY 50');
   const [sentiment, setSentiment] = useState<OptionsMarketSentiment | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
-  const [viewMode, setViewMode] = useState<'top-scanner' | 'stock-calculator' | 'all' | 'indicators' | 'index-deep-dive'>('top-scanner');
+  const [viewMode, setViewMode] = useState<'all' | 'indicators' | 'index-deep-dive'>('indicators');
 
   const indices = ['NIFTY 50', 'SENSEX', 'BANK NIFTY'];
 
   useEffect(() => {
+    if (viewMode !== 'all' && viewMode !== 'index-deep-dive') return;
     let isCancelled = false;
     async function loadSentiment() {
       setLoading(true);
@@ -33,35 +33,15 @@ export default function MarketSentimentPage() {
     return () => {
       isCancelled = true;
     };
-  }, [symbol, refreshTrigger]);
+  }, [symbol, refreshTrigger, viewMode]);
 
   return (
     <div className="space-y-6 pb-12 tabular-nums">
       {/* Top Header & View Filter */}
       <PageHeading title="Market sentiment" description="The forces shaping market conviction, at a glance." actions={<><div className="flex items-center gap-2 flex-wrap">
           <div className="inline-flex rounded-lg bg-[var(--bg-surface-elevated)] p-0.5 border border-[var(--border-subtle)] text-xs flex-wrap">
-            <button
-              onClick={() => setViewMode('top-scanner')}
-              className={`px-3 py-1.5 rounded-md transition-all font-semibold flex items-center gap-1.5 ${
-                viewMode === 'top-scanner'
-                  ? 'bg-[var(--accent-blue)] text-[var(--accent-on)] shadow-xs'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5 text-amber-400" />
-              <span>Top 10 News Scanner</span>
-            </button>
-            <button
-              onClick={() => setViewMode('stock-calculator')}
-              className={`px-3 py-1.5 rounded-md transition-all font-semibold flex items-center gap-1.5 ${
-                viewMode === 'stock-calculator'
-                  ? 'bg-[var(--accent-blue)] text-[var(--accent-on)] shadow-xs'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Stock Calculator</span>
-            </button>
+            <Link className="px-3 py-1.5" href="/stocks">Stock intelligence</Link>
+            <Link className="px-3 py-1.5" href="/stocks?view=news">News scanner</Link>
             <button
               onClick={() => setViewMode('all')}
               className={`px-3 py-1.5 rounded-md transition-all font-semibold ${
@@ -102,20 +82,6 @@ export default function MarketSentimentPage() {
             <RefreshCw className="w-4 h-4" />
           </button>
         </div></>}/>
-
-      {/* SECTION -1: TOP 10 INTRADAY STOCK OPPORTUNITY NEWS SCANNER */}
-      {(viewMode === 'top-scanner' || viewMode === 'all') && (
-        <div className="space-y-4">
-          <Top10NewsScanner />
-        </div>
-      )}
-
-      {/* SECTION 0: ON-DEMAND STOCK SENTIMENT CALCULATOR */}
-      {(viewMode === 'stock-calculator' || viewMode === 'all') && (
-        <div className="space-y-4">
-          <StockSentimentCalculator />
-        </div>
-      )}
 
       {/* SECTION 1: Bullish & Bearish Signal Array (The Observer Matrix) */}
       {(viewMode === 'all' || viewMode === 'indicators') && (

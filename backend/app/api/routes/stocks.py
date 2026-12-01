@@ -9,6 +9,12 @@ from app.core.security import sanitize_stock_symbol, sanitize_search_query
 router = APIRouter(prefix="/stocks", tags=["Stocks"])
 
 
+@router.get("/index-focus")
+async def index_stock_focus(index: str = Query(default="NIFTY50", pattern="^(NIFTY50|BANKNIFTY)$")):
+    from app.services.index_stock_focus import get_focus
+    return {"success": True, "data": await get_focus(index)}
+
+
 @router.get("/search", response_model=ApiResponse[List[StockSearchItem]])
 async def search_stocks(
     q: Optional[str] = Query(default=""),
