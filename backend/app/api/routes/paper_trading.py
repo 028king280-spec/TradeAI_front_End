@@ -725,5 +725,207 @@ async def reset_auto_emergency_stop(
     return auto_paper_manager.reset_emergency_stop()
 
 
+@router.get("/all-engines-ledger")
+async def get_all_engines_ledger():
+    """
+    Unified read-only trade ledger aggregating all 3 engines:
+    1. Master AI Self-Learning Engine (MASTER_AI)
+    2. 60-Point Research Engine (RESEARCH_60)
+    3. Original Policy A Paper Engine (POLICY_A)
+    """
+    from sqlalchemy import select, desc
+    from app.db import database
+    from app.models.db_models import ResearchPaperTrade
+    from app.options.master_ai_engine import master_ai_engine
+    from app.options.research_setup_engine import ENGINE_ID as RESEARCH_ENGINE_ID
+
+    trades: List[Dict[str, Any]] = []
+
+    # 1. Master AI Engine (Open + Closed)
+    mai_open = list(master_ai_engine.state.get("openPositions", []))
+    mai_closed = list(master_ai_engine.state.get("closedTrades", []))
+    for p in mai_open:
+        trades.append({
+            "engine": "MASTER_AI",
+            "engineLabel": "Master AI (Self-Learning)",
+            "id": p.get("id"),
+            "symbol": p.get("symbol"),
+            "contractSymbol": p.get("contractSymbol"),
+            "bias": p.get("bias"),
+            "quantity": p.get("quantity"),
+            "entryPrice": p.get("entryPrice"),
+            "exitPrice": None,
+            "currentLtp": p.get("currentLtp"),
+            "stopLoss": p.get("stopLoss"),
+            "target1": p.get("target1"),
+            "status": "OPEN",
+            "exitReason": "ACTIVE",
+            "entryTimestamp": p.get("entryTimestamp"),
+            "exitTimestamp": None,
+            "grossPnl": p.get("unrealizedPnl", 0.0),
+            "totalCosts": 0.0,
+            "netPnl": p.get("unrealizedPnl", 0.0),
+            "aiThinking": None,
+        })
+    for t in mai_closed:
+        trades.append({
+            "engine": "MASTER_AI",
+            "engineLabel": "Master AI (Self-Learning)",
+            "id": t.get("id"),
+            "symbol": t.get("symbol"),
+            "contractSymbol": t.get("contractSymbol"),
+            "bias": t.get("bias"),
+            "quantity": t.get("quantity"),
+            "entryPrice": t.get("entryPrice"),
+            "exitPrice": t.get("exitPrice"),
+            "currentLtp": t.get("exitPrice"),
+            "stopLoss": t.get("stopLoss"),
+            "target1": t.get("target1"),
+            "status": "CLOSED",
+            "exitReason": t.get("exitReason"),
+            "entryTimestamp": t.get("entryTimestamp"),
+            "exitTimestamp": t.get("exitTimestamp"),
+            "grossPnl": t.get("grossPnl", 0.0),
+            "totalCosts": t.get("totalCosts", 0.0),
+            "netPnl": t.get("netPnl", 0.0),
+            "aiThinking": t.get("aiThinking"),
+        })
+
+    # 2. 60-Point Research Engine (governance_ledger.db)
+    r60_open_count = 0
+    r60_closed_count = 0
+    r60_wins = 0
+    r60_net_pnl = 0.0
+    try:
+        async with database.ledger_session_factory() as l_sess:
+            rows = list((await l_sess.execute(
+                select(ResearchPaperTrade)
+                .where(ResearchPaperTrade.engine_id == RESEARCH_ENGINE_ID)
+                .order_by(desc(ResearchPaperTrade.opened_at))
+            )).scalars())
+            for r in rows:
+                is_open = str(r.status).upper() == "OPEN"
+                net_val = float(r.net_pnl or 0.0)
+                if is_open:
+                    r60_open_count += 1
+                else:
+                    r60_closed_count += 1
+                    r60_net_pnl += net_val
+                    if net_val >= 0:
+                        r60_wins += 1
+                trades.append({
+                    "engine": "RESEARCH_60",
+                    "engineLabel": "60-Point Research",
+                    "id": r.id,
+                    "symbol": r.symbol,
+                    "contractSymbol": r.contract_symbol,
+                    "bias": r.option_type,
+                    "quantity": r.quantity,
+                    "entryPrice": r.entry_price,
+                    "exitPrice": r.exit_price,
+                    "currentLtp": r.exit_price or r.entry_price,
+                    "stopLoss": r.stop_loss,
+                    "target1": r.target_price,
+                    "status": "OPEN" if is_open else "CLOSED",
+                    "exitReason": r.exit_reason or r.status,
+                    "entryTimestamp": r.opened_at.strftime("%d %b %Y, %I:%M %p IST") if r.opened_at else None,
+                    "exitTimestamp": r.closed_at.strftime("%d %b %Y, %I:%M %p IST") if r.closed_at else None,
+                    "grossPnl": round(float(r.gross_pnl or 0.0), 2),
+                    "totalCosts": round(float(r.costs or 0.0), 2),
+                    "netPnl": round(net_val, 2),
+                    "aiThinking": None,
+                })
+    except Exception as e:
+        logger.warning(f"[AllEnginesLedger] Research60 query notice: {e}")
+
+    # 3. Original Policy A Engine
+    pa_open = list(paper_engine.state.get("openPositions", []))
+    pa_closed = list(paper_engine.state.get("closedTrades", []))
+    for p in pa_open:
+        trades.append({
+            "engine": "POLICY_A",
+            "engineLabel": "Policy A (Original)",
+            "id": p.get("id"),
+            "symbol": p.get("instrument") or p.get("symbol"),
+            "contractSymbol": p.get("contractSymbol"),
+            "bias": p.get("bias"),
+            "quantity": p.get("quantity") or (int(p.get("lots", 1)) * int(p.get("lotSize", 65))),
+            "entryPrice": p.get("entryPrice"),
+            "exitPrice": None,
+            "currentLtp": p.get("currentLtp"),
+            "stopLoss": p.get("stopLoss"),
+            "target1": p.get("target1"),
+            "status": "OPEN",
+            "exitReason": "ACTIVE",
+            "entryTimestamp": p.get("entryTimestamp"),
+            "exitTimestamp": None,
+            "grossPnl": p.get("unrealizedPnl", 0.0),
+            "totalCosts": 0.0,
+            "netPnl": p.get("unrealizedPnl", 0.0),
+            "aiThinking": None,
+        })
+    for t in pa_closed:
+        trades.append({
+            "engine": "POLICY_A",
+            "engineLabel": "Policy A (Original)",
+            "id": t.get("id"),
+            "symbol": t.get("instrument") or t.get("symbol"),
+            "contractSymbol": t.get("contractSymbol"),
+            "bias": t.get("bias"),
+            "quantity": t.get("quantity") or (int(t.get("lots", 1)) * int(t.get("lotSize", 65))),
+            "entryPrice": t.get("entryPrice"),
+            "exitPrice": t.get("exitPrice"),
+            "currentLtp": t.get("exitPrice"),
+            "stopLoss": t.get("stopLoss"),
+            "target1": t.get("target1"),
+            "status": "CLOSED",
+            "exitReason": t.get("exitReason") or t.get("status"),
+            "entryTimestamp": t.get("entryTimestamp"),
+            "exitTimestamp": t.get("exitTimestamp"),
+            "grossPnl": round(float(t.get("grossPnl", 0.0)), 2),
+            "totalCosts": round(float(t.get("totalCosts", 0.0)), 2),
+            "netPnl": round(float(t.get("netPnl", 0.0)), 2),
+            "aiThinking": None,
+        })
+
+    mai_status = master_ai_engine.get_status()
+    pa_metrics = paper_engine.get_dashboard_metrics()
+
+    engines_summary = {
+        "MASTER_AI": {
+            "label": "Master AI (Self-Learning)",
+            "openCount": len(mai_open),
+            "closedCount": len(mai_closed),
+            "winRate": mai_status["metrics"]["winRate"],
+            "netPnl": mai_status["metrics"]["netPnl"],
+            "virtualBalance": mai_status["metrics"]["virtualBalance"],
+        },
+        "RESEARCH_60": {
+            "label": "60-Point Research",
+            "openCount": r60_open_count,
+            "closedCount": r60_closed_count,
+            "winRate": round((r60_wins / max(1, r60_closed_count)) * 100.0, 1) if r60_closed_count else 0.0,
+            "netPnl": round(r60_net_pnl, 2),
+            "virtualBalance": round(100000.0 + r60_net_pnl, 2),
+        },
+        "POLICY_A": {
+            "label": "Policy A (Original)",
+            "openCount": len(pa_open),
+            "closedCount": len(pa_closed),
+            "winRate": pa_metrics.get("winRate", 0.0),
+            "netPnl": pa_metrics.get("netPnl", 0.0),
+            "virtualBalance": paper_engine.state.get("virtualBalance", 100000.0),
+        },
+    }
+
+    return {
+        "status": "SUCCESS",
+        "timestamp": MarketCalendar.format_ist_timestamp(),
+        "engines": engines_summary,
+        "totalTrades": len(trades),
+        "trades": trades,
+    }
+
+
 
 

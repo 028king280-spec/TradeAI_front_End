@@ -126,6 +126,28 @@ async def evaluate_production_indices_job():
         except Exception as e:
             logger.warning(f"Master AI scheduled evaluation failed: {e}")
 
+        # Run 60-Point Research Engine evaluation in background so research_paper_job receives fresh signals
+        try:
+            from app.options.research_setup_engine import evaluate_research_setup
+            from app.models.db_models import ResearchSetupEvaluationRecord
+            from app.db import database
+            for index_name in indices_to_evaluate:
+                research_setup = await evaluate_research_setup(
+                    index_name, provider, None, None, None
+                )
+                async with database.ledger_session_factory() as l_session:
+                    saved_payload = dict(research_setup, journalSaved=True)
+                    l_session.add(ResearchSetupEvaluationRecord(
+                        id=research_setup["id"],
+                        engine_id=research_setup["engineId"],
+                        symbol=index_name,
+                        qualified=research_setup["qualified"],
+                        payload=saved_payload,
+                    ))
+                    await l_session.commit()
+        except Exception as e:
+            logger.warning(f"60-Point Research scheduled evaluation failed: {e}")
+
 
 def start_scheduler():
     # Pre-market job at 09:00 AM IST Mon-Fri

@@ -626,7 +626,8 @@ class MasterAIEngine:
 
             if qualified and self.state.get("enabled", True):
                 already_open = any(p.get("symbol") == clean_sym for p in self.state.get("openPositions", []))
-                if not already_open and MarketCalendar.is_market_open():
+                before_eod_cutoff = now_ist_dt.strftime("%H:%M") < "15:15"
+                if not already_open and MarketCalendar.is_market_open() and before_eod_cutoff:
                     self._open_paper_position(clean_sym, opt_bias, chosen_contract, feature_vec, eval_summary)
 
             self.state["lastEvaluations"][clean_sym] = eval_summary
@@ -916,36 +917,46 @@ class MasterAIEngine:
                 d_high = float(df_15m["high"].max())
                 d_low = float(df_15m["low"].min())
 
-                start_close = float(df_15m["close"].iloc[-6])
-                end_close = float(df_15m["close"].iloc[-1])
-                move_pct = ((end_close - start_close) / max(1.0, start_close)) * 100.0
-                target = 1 if abs(move_pct) >= 0.35 else 0
-                bias = "CE" if move_pct >= 0 else "PE"
+                # Sample up to 3 non-overlapping 15M intraday swing windows for richer ML training data
+                total_bars = len(df_15m)
+                window_indices = [
+                    (max(0, total_bars - 18), max(1, total_bars - 13), "W1"),
+                    (max(0, total_bars - 12), max(1, total_bars - 7), "W2"),
+                    (max(0, total_bars - 6), total_bars - 1, "W3"),
+                ]
+                for s_idx, e_idx, w_tag in window_indices:
+                    if e_idx <= s_idx:
+                        continue
+                    start_close = float(df_15m["close"].iloc[s_idx])
+                    end_close = float(df_15m["close"].iloc[e_idx])
+                    move_pct = ((end_close - start_close) / max(1.0, start_close)) * 100.0
+                    target = 1 if abs(move_pct) >= 0.30 else 0
+                    bias = "CE" if move_pct >= 0 else "PE"
 
-                sample_tag = f"DAILY-{today_str}-{sym.replace(' ', '')}"
-                if not any(d.get("tag") == sample_tag for d in self.dataset):
-                    f_vec = self._extract_live_features(
-                        spot=start_close,
-                        vwap=vwap,
-                        atr=atr,
-                        day_high=d_high,
-                        day_low=d_low,
-                        mtf_score=65.0 if target == 1 else 48.0,
-                        pcr=1.0,
-                        bias=bias,
-                        candles_info=c_info,
-                        option_contract=None,
-                    )
-                    self.dataset.append({
-                        "tag": sample_tag,
-                        "features": f_vec,
-                        "target": target,
-                        "netPnl": round(move_pct * 1500.0, 2),
-                        "strategy": f"DailySwing ({sym})",
-                        "condition": "Trending" if target == 1 else "Sideways",
-                        "timestamp": MarketCalendar.format_ist_timestamp(),
-                    })
-                    added_samples += 1
+                    sample_tag = f"DAILY-{today_str}-{sym.replace(' ', '')}-{w_tag}"
+                    if not any(d.get("tag") == sample_tag for d in self.dataset):
+                        f_vec = self._extract_live_features(
+                            spot=start_close,
+                            vwap=vwap,
+                            atr=atr,
+                            day_high=d_high,
+                            day_low=d_low,
+                            mtf_score=65.0 if target == 1 else 48.0,
+                            pcr=1.0,
+                            bias=bias,
+                            candles_info=c_info,
+                            option_contract=None,
+                        )
+                        self.dataset.append({
+                            "tag": sample_tag,
+                            "features": f_vec,
+                            "target": target,
+                            "netPnl": round(move_pct * 1500.0, 2),
+                            "strategy": f"DailySwing ({sym} {w_tag})",
+                            "condition": "Trending" if target == 1 else "Sideways",
+                            "timestamp": MarketCalendar.format_ist_timestamp(),
+                        })
+                        added_samples += 1
             except Exception as e:
                 logger.warning(f"[MasterAI] Daily learn scan failed for {sym}: {e}")
 

@@ -14,16 +14,36 @@ export const PaperTradingSimulator: React.FC = () => {
   const [selectedTradeForReview, setSelectedTradeForReview] = useState<PaperPosition | null>(null);
   const [nowMs, setNowMs] = useState<number>(Date.now());
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [masterOpenPositions, setMasterOpenPositions] = useState<any[]>([]);
+  const [masterClosedTrades, setMasterClosedTrades] = useState<any[]>([]);
+
+  const fetchMasterAiPositions = async () => {
+    try {
+      const res = await fetch('/api/master-ai/status', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        setMasterOpenPositions(json.openPositions || []);
+        setMasterClosedTrades(json.recentClosedTrades || []);
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
 
   useEffect(() => {
     // Automatically hydrate state directly from backend paper trading engine
     paperTradingManager.syncWithBackend().then((synced) => {
       if (synced) setState(synced);
     });
+    fetchMasterAiPositions();
     const unsub = paperTradingManager.subscribe((updated) => {
       setState(updated);
     });
-    return unsub;
+    const masterPoll = setInterval(fetchMasterAiPositions, 15000);
+    return () => {
+      unsub();
+      clearInterval(masterPoll);
+    };
   }, []);
 
   // 1-second live duration ticker
@@ -239,7 +259,7 @@ export const PaperTradingSimulator: React.FC = () => {
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              Open Positions ({state.positions.length})
+              Open Positions ({state.positions.length + masterOpenPositions.length})
             </button>
             <button
               onClick={() => setActiveTab('JOURNAL')}
@@ -267,7 +287,7 @@ export const PaperTradingSimulator: React.FC = () => {
           {/* TAB 1: ACTIVE POSITIONS */}
           {activeTab === 'POSITIONS' && (
             <div className="space-y-3">
-              {state.positions.length === 0 ? (
+              {state.positions.length === 0 && masterOpenPositions.length === 0 ? (
                 <div className="py-8 text-center text-xs text-[var(--text-muted)] space-y-2 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
                   <Gamepad2 className="w-6 h-6 text-[var(--accent-blue)] mx-auto" />
                   <p className="font-semibold text-[var(--text-secondary)]">No active virtual positions open.</p>
@@ -277,6 +297,54 @@ export const PaperTradingSimulator: React.FC = () => {
                 </div>
               ) : (
                 <div className="space-y-2.5">
+                  {masterOpenPositions.map((pos) => {
+                    const isProfit = (pos.unrealizedPnl || 0) >= 0;
+                    return (
+                      <div
+                        key={pos.id}
+                        className={`p-3.5 rounded-xl border transition-all ${
+                          isProfit
+                            ? 'border-indigo-500/40 bg-indigo-500/[0.04]'
+                            : 'border-rose-500/30 bg-rose-500/[0.03]'
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[var(--border-subtle)]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[10px] px-2 py-0.5 rounded font-bold bg-indigo-500/20 text-indigo-500 border border-indigo-500/30">
+                              MASTER AI
+                            </span>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded font-semibold ${
+                                pos.bias === 'CE'
+                                  ? 'bg-emerald-500 text-white'
+                                  : 'bg-rose-500 text-white'
+                              }`}
+                            >
+                              {pos.bias}
+                            </span>
+                            <span className="font-semibold text-xs text-[var(--text-primary)]">
+                              {pos.contractSymbol}
+                            </span>
+                            <span className="text-[10px] text-[var(--text-muted)]">
+                              Qty {pos.quantity} • Score {pos.masterAiScore} • ML {pos.ensembleWinProb}%
+                            </span>
+                          </div>
+                          <div className="text-right tabular-nums text-xs font-bold">
+                            <span className={isProfit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                              {isProfit ? '+' : ''}₹{(pos.unrealizedPnl || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                          <div><span className="text-[var(--text-muted)]">Entry:</span> ₹{pos.entryPrice}</div>
+                          <div><span className="text-[var(--text-muted)]">Live LTP:</span> ₹{pos.currentLtp}</div>
+                          <div><span className="text-[var(--text-muted)]">SL:</span> ₹{pos.stopLoss}</div>
+                          <div><span className="text-[var(--text-muted)]">Target 1:</span> ₹{pos.target1}</div>
+                          <div><span className="text-[var(--text-muted)]">Opened:</span> {pos.entryTimestamp}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
                   {state.positions.map((pos) => {
                     const isMtmUnavailable = pos.isMtmAvailable === false || pos.feedStatus === 'DATA_OFFLINE' || pos.feedStatus === 'UNAVAILABLE';
                     const isProfit = pos.pnl >= 0;

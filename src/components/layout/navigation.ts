@@ -10,6 +10,7 @@ export const navigation = [
     { label: 'Option chain', href: '/option-chain', icon: Layers },
     { label: 'Stock explorer', href: '/search', icon: Search },
     { label: 'Paper trading', href: '/paper-trading', icon: Wallet },
+    { label: 'Engine ledger', href: '/ledger', icon: BookOpen },
     { label: 'Performance', href: '/performance', icon: Activity },
   ] },
   { label: 'Intelligence', items: [
