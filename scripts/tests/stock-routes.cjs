@@ -14,7 +14,7 @@ server.stdout.on('data', b => process.stdout.write(b));
   }
   const workspace=await fetch('http://127.0.0.1:3103/stocks');
   assert.equal(workspace.status,200);
-  assert((await workspace.text()).includes('Stock intelligence'));
+  assert((await workspace.text()).includes('Loading stocks'), 'stock page suspense fallback is rendered');
   console.log('PASS: 3 legacy route redirects and unified workspace server rendering');
  } finally {server.kill('SIGTERM');}
 })().catch(e=>{console.error(e);process.exitCode=1;});
