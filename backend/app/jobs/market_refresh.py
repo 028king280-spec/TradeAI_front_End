@@ -8,6 +8,8 @@ from app.core.logging import logger
 
 scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
 _production_eval_lock = asyncio.Lock()
+_master_eval_lock = asyncio.Lock()
+_research_eval_lock = asyncio.Lock()
 
 
 async def pre_market_job():
@@ -55,8 +57,8 @@ async def post_market_job():
 async def evaluate_production_indices_job():
     """
     Evaluates 12-stage Policy A production analysis for benchmark indices (NIFTY 50, BANK NIFTY).
-    Observation-only: records telemetry and registers qualified signal metadata for tracking.
-    Does NOT automatically open paper trade positions.
+    Records telemetry and invokes the existing guarded paper admission manager.
+    Other engines run on their own scheduled jobs, not inside this lock.
     Guards against overlapping execution using _production_eval_lock.
     """
     if not MarketCalendar.is_market_open():
@@ -117,36 +119,47 @@ async def evaluate_production_indices_job():
             except Exception as e:
                 logger.warning(f"Policy A scheduled evaluation failed for {index_name}: {e}")
 
-        # Run Master AI isolated self-learning evaluation & position monitoring
-        try:
-            from app.options.master_ai_engine import master_ai_engine
-            for index_name in indices_to_evaluate:
+
+async def evaluate_master_ai_job():
+    """Independent cadence; retain Master AI's own account and admission locks."""
+    if not MarketCalendar.is_market_open() or _master_eval_lock.locked():
+        return
+    async with _master_eval_lock:
+        from app.options.master_ai_engine import master_ai_engine
+        provider = get_market_data_provider()
+        for index_name in ("NIFTY 50", "BANK NIFTY"):
+            try:
                 await master_ai_engine.evaluate_and_trade(index_name, provider)
+            except Exception as e:
+                logger.warning(f"Master AI scheduled evaluation failed for {index_name}: {e}")
+        # Monitoring must still run when an individual evaluation fails.
+        try:
             await master_ai_engine.monitor_open_positions(provider)
         except Exception as e:
-            logger.warning(f"Master AI scheduled evaluation failed: {e}")
+            logger.warning(f"Master AI position monitoring failed: {e}")
 
-        # Run 60-Point Research Engine evaluation in background so research_paper_job receives fresh signals
-        try:
-            from app.options.research_setup_engine import evaluate_research_setup
-            from app.models.db_models import ResearchSetupEvaluationRecord
-            from app.db import database
-            for index_name in indices_to_evaluate:
-                research_setup = await evaluate_research_setup(
-                    index_name, provider, None, None, None
-                )
+
+async def evaluate_research_indices_job():
+    """Independent research evaluation; no shared SQLAlchemy session with Policy A."""
+    if not MarketCalendar.is_market_open() or _research_eval_lock.locked():
+        return
+    async with _research_eval_lock:
+        from app.options.research_setup_engine import evaluate_research_setup
+        from app.models.db_models import ResearchSetupEvaluationRecord
+        from app.db import database
+        provider = get_market_data_provider()
+        for index_name in ("NIFTY 50", "BANK NIFTY"):
+            try:
+                research_setup = await evaluate_research_setup(index_name, provider, None, None, None)
                 async with database.ledger_session_factory() as l_session:
                     saved_payload = dict(research_setup, journalSaved=True)
                     l_session.add(ResearchSetupEvaluationRecord(
-                        id=research_setup["id"],
-                        engine_id=research_setup["engineId"],
-                        symbol=index_name,
-                        qualified=research_setup["qualified"],
-                        payload=saved_payload,
+                        id=research_setup["id"], engine_id=research_setup["engineId"],
+                        symbol=index_name, qualified=research_setup["qualified"], payload=saved_payload,
                     ))
                     await l_session.commit()
-        except Exception as e:
-            logger.warning(f"60-Point Research scheduled evaluation failed: {e}")
+            except Exception as e:
+                logger.warning(f"60-Point Research scheduled evaluation failed for {index_name}: {e}")
 
 
 def start_scheduler():
@@ -165,6 +178,17 @@ def start_scheduler():
         max_instances=1,
         coalesce=True,
         replace_existing=True,
+    )
+
+    # Independent async jobs: a slow engine does not hold back the other two.
+    # Keep max_instances=1 and engine-local locks to avoid duplicate execution.
+    scheduler.add_job(
+        evaluate_master_ai_job, "interval", minutes=2,
+        id="master_ai_indices_eval", max_instances=1, coalesce=True, replace_existing=True,
+    )
+    scheduler.add_job(
+        evaluate_research_indices_job, "interval", minutes=2,
+        id="research_60_indices_eval", max_instances=1, coalesce=True, replace_existing=True,
     )
 
     # Post-market job at 15:35 PM IST Mon-Fri
