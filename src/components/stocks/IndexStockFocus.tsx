@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 type Member = { symbol: string; companyName: string; sector: string; currentPrice: number | null; changePercent: number | null; available: boolean; dataStatus: string; source: string | null; sourceTimestamp: string | null; missingReason: string | null };
-type Focus = { index: string; dataStatus: string; missingReason?: string; source: string; membershipRetrievedAt?: string; items: Member[]; coverage?: {total:number;available:number;advancing:number;declining:number;unchanged:number}; limitation?: string };
+export type Focus = { index: string; dataStatus: string; missingReason?: string; source: string; membershipRetrievedAt?: string; items: Member[]; coverage?: {total:number;available:number;advancing:number;declining:number;unchanged:number}; limitation?: string };
 const pending = new Map<string, Promise<Focus>>();
-function fetchFocus(index: string) {
+export function fetchFocus(index: string) {
   const existing = pending.get(index);
   if (existing) return existing;
   const request = fetch(`/api/stocks/index-focus?index=${index}`, {signal: AbortSignal.timeout(30000)})
