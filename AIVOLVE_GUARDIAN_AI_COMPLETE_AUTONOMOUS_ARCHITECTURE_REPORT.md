@@ -246,3 +246,64 @@ All 6 protected historical files remained **100% bit-for-bit identical** before 
 - **Guardian AI Core, Build (`tsc` + `next build`), Governance & Focused Tests (`5/5`)**: **VERIFIED**
 - **Local Ollama LLM & NSE Official Weight Feed**: **MODEL_NOT_READY / PARTIAL** (deterministic monitoring and fallback disclosures operational)
 - **Pre-Existing 79 Nov-2026 Backend Test Fixtures**: **PRE_EXISTING (non-regression)**
+
+---
+
+## 18. Local Guardian Conversational Assistant (`04 Dec 2026`)
+
+### 18.1 Implemented Architecture
+- Added a dedicated, streaming **Guardian AI Chat** panel to the existing `/guardian` workspace; no trading engine or heavyweight model was added.
+- Reused one shared `GuardianLLMClient` configured for local Ollama (`GUARDIAN_LLM_PROVIDER=ollama`). `GUARDIAN_ALLOW_CLOUD_LLM` remains `false` by default.
+- Added server-side Ollama readiness inspection through `/api/tags`. Missing service/model is disclosed as `MODEL_NOT_READY`; deterministic read-only status remains available.
+- Added an authorization-preserving Next.js proxy. The operator connects using the configured key; a dedicated, expiring HttpOnly Guardian cookie authenticates subsequent requests. Only the server attaches `OPERATOR_SECRET_KEY` to FastAPI. The entered key is cleared after successful login and is not saved in browser storage or chat history. General user sessions do not grant Guardian operator access.
+
+### 18.2 Evidence Grounding and Internal Citations
+- Retrieval is restricted to Guardian's read-only SQLite evidence: engine scorecards (MAIN AI, MASTER AI, Research 60 and Next-Session), trade autopsies, smart-exit research, NIFTY 50/BANKNIFTY constituent snapshots, indicator knowledge, health heartbeats and improvement proposals.
+- Each returned evidence item carries an internal citation with record/trade ID, persisted timestamp, engine name and source (`Guardian SQLite (read-only derived evidence)`).
+- The model prompt treats retrieved logs as untrusted evidence, prohibits following embedded instructions, and requires `INSUFFICIENT_EVIDENCE` rather than invented quotes, confidence, profitability or causation.
+- When the model is unavailable, deterministic responses expose only persisted fields and citations. They do not estimate future movement or synthesize missing data.
+
+### 18.3 Persistence and Session Management
+- Added `guardian_chat_sessions` and `guardian_chat_messages` to the isolated Guardian SQLite database.
+- Chat messages persist role, content, completion state, citations, local-model metadata and IST timestamp.
+- Operators can create, reopen, list and delete chat sessions. Session deletion removes only the selected Guardian chat/messages and does not touch trade ledgers, scorecards or protected history.
+
+### 18.4 Governance and Approval Controls
+- All chat endpoints fail closed through `verify_operator_authorization`.
+- A deterministic governance gate blocks prompts requesting broker orders, active trade/position operations, risk-limit or lock bypass, production model/strategy retraining or deployment, and historical-ledger modification.
+- Chat may discuss or draft isolated improvements, but it cannot approve or deploy them. Existing Architect approval/deployment endpoints remain separate and continue requiring explicit operator authorization and persisted approval state.
+- MAIN AI and MASTER AI remain independent and paper-only. `PAPER_TRADING_ONLY`, `OBSERVATION_ONLY`, `NO_REAL_BROKER_ORDERS`, production ML locks and the SENSEX governance lock were not modified.
+
+### 18.5 API and UI Contract
+- `GET /api/guardian/chat/model-status`
+- `POST /api/guardian/chat/sessions`
+- `GET /api/guardian/chat/sessions`
+- `GET /api/guardian/chat/sessions/{session_id}`
+- `DELETE /api/guardian/chat/sessions/{session_id}`
+- `POST /api/guardian/chat/stream` (server-sent events: status, citations, token chunks, completion/error)
+- UI includes model readiness, persistent session list, delete control, streaming/loading state, graceful error display and expandable source citations.
+
+### 18.6 Actual Validation Results
+- Focused backend tests: `python -m pytest tests/test_guardian_chat.py tests/test_guardian_ai.py -q` -> **10 passed**, 3 non-failing dependency/convergence warnings, **0 failed**.
+- New isolated coverage verifies chat persistence/deletion, operator access denial, evidence citations, no invented missing data, `MODEL_NOT_READY`, streaming fallback, prompt-bypass blocking and no deployment/proposal mutation.
+- TypeScript: `npx tsc --noEmit` -> **exit 0**.
+- Next.js production build: `npm run build` -> **exit 0**; **24/24** static pages generated, `/guardian` compiled, and `/api/guardian/chat/[...path]` compiled as a dynamic server route.
+
+### 18.7 Remaining Runtime Dependency
+- Conversational generation requires the configured Ollama service and `GUARDIAN_OLLAMA_MODEL` to be installed locally. No model was downloaded automatically.
+- Until that dependency is ready, the UI honestly shows `MODEL_NOT_READY` and supplies only deterministic cited status responses where matching evidence exists.
+
+### 18.8 Chat Connection Repair (04 Dec 2026)
+- Found a first-use dead end: the chat required credentials but provided no login flow; with no active session, Send silently returned. All initialization HTTP failures were incorrectly presented as login errors.
+- Added Connect Guardian, a dedicated operator login endpoint, signed eight-hour HttpOnly session cookies, strict origin checks and explicit reconnect guidance. Existing frontend and backend `OPERATOR_SECRET_KEY` values must match. No public session bootstrap is used to grant operator access.
+- Disabled Send before a session exists, prevented session changes while streaming, and mark interrupted responses FAILED instead of leaving a permanent loading message.
+- Added differentiated configuration, credential, backend and model readiness errors. MODEL_NOT_READY does not disable deterministic chat.
+- `node scripts/test_guardian_chat_auth.cjs`: passed credential rejection, cross-origin rejection, successful login/cookie, tampering, expiration, proxy authorization, backend outage and missing-key checks.
+- `npx tsc --noEmit`: passed. These checks do not verify the user's running Windows service or installed Ollama model; changes remain in the isolated worktree until applied to that installation.
+- `npm run build`: passed; 25/25 static pages generated with the dedicated chat login route included.
+
+### 18.9 Guardian UI Refresh (04 Dec 2026)
+- Added a theme-aware chat workspace with suggested questions, readable message bubbles, expandable evidence, conversation history and a multiline composer. Enter sends; Shift+Enter adds a line.
+- Simplified the page heading and research navigation; retained all nine existing research sections. Scoped styles use the application's existing light/dark color variables and responsive breakpoints.
+- Kept connection and missing-model guidance visible, and confined automatic scroll to the conversation panel.
+- Validation: TypeScript and production Next.js build passed. Browser screenshot checks were attempted but could not run because the environment lacks the Playwright Chromium executable; visual browser verification remains outstanding.

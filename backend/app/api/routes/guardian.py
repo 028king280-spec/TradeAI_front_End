@@ -1,14 +1,89 @@
 """FastAPI routes for AIVOLVE Guardian AI Command Center & AI Architect."""
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.core.auth import verify_operator_authorization
+from app.guardian.chat import GuardianChatService
 from app.guardian.supervisor import guardian_supervisor
 
 router = APIRouter(prefix="/guardian", tags=["Guardian AI"])
+
+
+class GuardianChatRequest(BaseModel):
+    session_id: str = Field(min_length=8, max_length=80)
+    message: str = Field(min_length=1, max_length=4000)
+
+
+def _chat_service() -> GuardianChatService:
+    return GuardianChatService(guardian_supervisor.db, guardian_supervisor.llm_client)
+
+
+@router.get("/chat/model-status")
+async def get_guardian_chat_model_status(auth: str = Depends(verify_operator_authorization)):
+    return await guardian_supervisor.llm_client.status()
+
+
+@router.post("/chat/sessions")
+async def create_guardian_chat_session(auth: str = Depends(verify_operator_authorization)):
+    return guardian_supervisor.db.create_chat_session(created_by=f"operator:{auth[:8]}")
+
+
+@router.get("/chat/sessions")
+async def list_guardian_chat_sessions(auth: str = Depends(verify_operator_authorization)):
+    return {"sessions": guardian_supervisor.db.get_chat_sessions()}
+
+
+@router.get("/chat/sessions/{session_id}")
+async def get_guardian_chat_session(session_id: str, auth: str = Depends(verify_operator_authorization)):
+    session = guardian_supervisor.db.get_chat_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return session
+
+
+@router.delete("/chat/sessions/{session_id}")
+async def delete_guardian_chat_session(session_id: str, auth: str = Depends(verify_operator_authorization)):
+    if not guardian_supervisor.db.delete_chat_session(session_id):
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"success": True, "sessionId": session_id}
+
+
+@router.post("/chat/stream")
+async def stream_guardian_chat(
+    request: GuardianChatRequest,
+    auth: str = Depends(verify_operator_authorization),
+):
+    if not guardian_supervisor.db.get_chat_session(request.session_id):
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    guardian_supervisor.db.add_chat_message(request.session_id, "user", request.message)
+
+    async def events():
+        yield f"data: {json.dumps({'type': 'status', 'status': 'RETRIEVING_EVIDENCE'})}\n\n"
+        try:
+            result = await _chat_service().answer(request.message)
+            yield f"data: {json.dumps({'type': 'citations', 'citations': result['citations']})}\n\n"
+            # Stream bounded text chunks even when deterministic fallback is used.
+            text = result["text"]
+            for start in range(0, len(text), 72):
+                yield f"data: {json.dumps({'type': 'token', 'text': text[start:start + 72]})}\n\n"
+                await asyncio.sleep(0)
+            saved = guardian_supervisor.db.add_chat_message(
+                request.session_id, "assistant", text, result["status"], result["citations"], result["model"]
+            )
+            yield f"data: {json.dumps({'type': 'done', 'status': result['status'], 'messageId': saved['message_id']})}\n\n"
+        except Exception:
+            failure = "Guardian response failed safely. No trading state was changed."
+            guardian_supervisor.db.add_chat_message(request.session_id, "assistant", failure, "FAILED", [], {})
+            yield f"data: {json.dumps({'type': 'error', 'status': 'FAILED', 'message': failure})}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/overview")

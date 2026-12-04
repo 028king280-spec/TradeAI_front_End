@@ -25,6 +25,26 @@ class GuardianLLMClient:
             "routineMonitoringUsesLLM": False,
         }
 
+    async def status(self) -> Dict[str, Any]:
+        """Return an honest readiness state without invoking generation or any cloud service."""
+        if self.provider != "ollama":
+            return {"status": "MODEL_NOT_READY", **self.get_config(), "reason": "Unsupported local provider"}
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                response = await client.get(f"{self.ollama_url}/api/tags")
+            if response.status_code != 200:
+                return {"status": "MODEL_NOT_READY", **self.get_config(), "reason": f"Ollama HTTP {response.status_code}"}
+            models = [str(m.get("name") or "") for m in response.json().get("models", [])]
+            ready = any(name == self.ollama_model or name.startswith(f"{self.ollama_model}:") for name in models)
+            return {
+                "status": "READY" if ready else "MODEL_NOT_READY",
+                **self.get_config(),
+                "installedModels": models,
+                "reason": None if ready else f"Configured model {self.ollama_model} is not installed",
+            }
+        except Exception as exc:
+            return {"status": "MODEL_NOT_READY", **self.get_config(), "reason": str(exc)}
+
     async def reason(self, prompt: str, require_reasoning: bool = False) -> Dict[str, Any]:
         """Optional reasoning call; returns deterministic skip unless explicitly requested."""
         if not require_reasoning:

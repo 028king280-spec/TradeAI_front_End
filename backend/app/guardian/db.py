@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import threading
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
@@ -228,11 +229,107 @@ class GuardianDatabase:
                     expiry_iso TEXT NOT NULL,
                     audit_json TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS guardian_chat_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS guardian_chat_messages (
+                    message_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                    content TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    citations_json TEXT NOT NULL DEFAULT '[]',
+                    model_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(session_id) REFERENCES guardian_chat_sessions(session_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_guardian_chat_messages_session
+                    ON guardian_chat_messages(session_id, created_at);
                 """
             )
 
     def now_iso(self) -> str:
         return MarketCalendar.now_ist().isoformat()
+
+    def create_chat_session(self, created_by: str, title: str = "New Guardian chat") -> Dict[str, Any]:
+        now = self.now_iso()
+        session_id = f"GCHAT-{uuid.uuid4().hex[:12].upper()}"
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO guardian_chat_sessions (session_id, title, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, title[:120], created_by, now, now),
+            )
+        return self.get_chat_session(session_id) or {}
+
+    def get_chat_sessions(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT s.*, COUNT(m.message_id) AS message_count
+                   FROM guardian_chat_sessions s LEFT JOIN guardian_chat_messages m ON m.session_id=s.session_id
+                   GROUP BY s.session_id ORDER BY s.updated_at DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_chat_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM guardian_chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if not row:
+                return None
+            session = dict(row)
+            messages = conn.execute(
+                "SELECT * FROM guardian_chat_messages WHERE session_id = ? ORDER BY created_at, rowid",
+                (session_id,),
+            ).fetchall()
+            session["messages"] = []
+            for message in messages:
+                item = dict(message)
+                item["citations"] = json.loads(item.pop("citations_json") or "[]")
+                item["model"] = json.loads(item.pop("model_json") or "{}")
+                session["messages"].append(item)
+            return session
+
+    def add_chat_message(
+        self, session_id: str, role: str, content: str, status: str = "COMPLETE",
+        citations: Optional[List[Dict[str, Any]]] = None, model: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        if role not in ("user", "assistant"):
+            raise ValueError("Unsupported chat role")
+        now = self.now_iso()
+        message_id = f"GMSG-{uuid.uuid4().hex[:16].upper()}"
+        with self._connect() as conn:
+            exists = conn.execute("SELECT 1 FROM guardian_chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if not exists:
+                raise KeyError(session_id)
+            conn.execute(
+                """INSERT INTO guardian_chat_messages
+                   (message_id, session_id, role, content, status, citations_json, model_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (message_id, session_id, role, content, status, json.dumps(citations or []), json.dumps(model or {}), now),
+            )
+            conn.execute("UPDATE guardian_chat_sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
+            if role == "user":
+                conn.execute(
+                    "UPDATE guardian_chat_sessions SET title = ? WHERE session_id = ? AND title = 'New Guardian chat'",
+                    (content.strip().replace("\n", " ")[:80] or "Guardian chat", session_id),
+                )
+        return {"message_id": message_id, "session_id": session_id, "role": role, "content": content,
+                "status": status, "citations": citations or [], "model": model or {}, "created_at": now}
+
+    def delete_chat_session(self, session_id: str) -> bool:
+        with self._connect() as conn:
+            exists = conn.execute("SELECT 1 FROM guardian_chat_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if not exists:
+                return False
+            conn.execute("DELETE FROM guardian_chat_messages WHERE session_id = ?", (session_id,))
+            conn.execute("DELETE FROM guardian_chat_sessions WHERE session_id = ?", (session_id,))
+            return True
 
     def record_heartbeat(self, pid: int, cycle_id: str, status: str, latency_ms: float, details: Dict[str, Any]) -> None:
         with self._connect() as conn:
