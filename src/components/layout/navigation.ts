@@ -1,6 +1,6 @@
 import {
   Activity, Bell, BookOpen, ChartCandlestick, Compass,
-  Eye, Gauge, Layers, LayoutDashboard, Search, Wallet,
+  Eye, Gauge, Layers, LayoutDashboard, Search, ShieldCheck, Wallet,
 } from 'lucide-react';
 
 export const navigation = [
@@ -20,6 +20,7 @@ export const navigation = [
     { label: 'Research', href: '/research', icon: BookOpen },
   ] },
   { label: 'Monitor', items: [
+    { label: 'Guardian AI', href: '/guardian', icon: ShieldCheck },
     { label: 'Alerts', href: '/alerts', icon: Bell },
     { label: 'Observer', href: '/observer', icon: Eye },
   ] },

@@ -1,15 +1,8 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/context/ThemeContext';
 import { PaperTradingProvider } from '@/context/PaperTradingContext';
 import { AppShell } from '@/components/layout/AppShell';
-
-const inter = Inter({
-  subsets: ['latin'],
-  display: 'swap',
-  variable: '--font-inter',
-});
 
 export const metadata: Metadata = {
   title: 'AIVOLVE Trading AI — AI-Powered Indian Market Analysis',
@@ -36,7 +29,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning className="dark">
-      <body className={`${inter.className} ${inter.variable} antialiased selection:bg-[var(--accent-blue)]/20 selection:text-[var(--accent-blue)]`}>
+      <body className="font-sans antialiased selection:bg-[var(--accent-blue)]/20 selection:text-[var(--accent-blue)]">
         <ThemeProvider>
           <PaperTradingProvider>
             <AppShell>{children}</AppShell>
